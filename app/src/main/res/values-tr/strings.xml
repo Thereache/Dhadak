@@ -39,6 +39,7 @@
 
     <!-- Walk modes. -->
     <string name="mode_walk">Yürüyüş</string>
+    <string name="mode_run">Koşu</string>
     <string name="mode_dog">Köpek</string>
     <string name="mode_indoor">İç mekân</string>
     <string name="mode_wheelchair">Tekerlekli sandalye</string>
@@ -93,6 +94,7 @@
     <string name="finish_title_noon">Öğle turu</string>
     <string name="finish_title_evening">Akşam turu</string>
     <string name="finish_title_night">Gece turu</string>
+    <string name="finish_title_run">Koşu</string>
     <string name="finish_title_dog">Köpek turu</string>
     <string name="finish_title_indoor">İç mekân turu</string>
     <string name="finish_title_wheelchair">Tekerlekli sandalye turu</string>

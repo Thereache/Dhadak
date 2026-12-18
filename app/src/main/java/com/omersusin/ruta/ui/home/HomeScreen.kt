@@ -90,12 +90,14 @@ private const val STEPS_PER_MINUTE = 117.0
 
 private val ModeKeys = listOf(
     "walk" to R.string.mode_walk,
+    "run" to R.string.mode_run,
     "dog" to R.string.mode_dog,
     "indoor" to R.string.mode_indoor,
     "wheelchair" to R.string.mode_wheelchair,
 )
 
 private fun modeIcon(key: String): RutaIconKey = when (key) {
+    "run" -> RutaIconKey.Gauge
     "dog" -> RutaIconKey.Dog
     "indoor" -> RutaIconKey.House
     "wheelchair" -> RutaIconKey.Heartpulse

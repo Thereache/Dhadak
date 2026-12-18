@@ -43,7 +43,9 @@ object RutaExporter {
         val builder = StringBuilder()
         builder.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
         builder.append("<gpx version=\"1.1\" creator=\"Ruta\" xmlns=\"http://www.topografix.com/GPX/1/1\">\n")
-        builder.append(" <trk><name>Ruta walk ").append(startDate).append("</name><type>walking</type>\n")
+        val isRun = workout.mode == "run"
+        builder.append(" <trk><name>Ruta ").append(if (isRun) "run " else "walk ").append(startDate)
+            .append("</name><type>").append(if (isRun) "running" else "walking").append("</type>\n")
         builder.append("  <trkseg>\n")
         points.sortedBy { it.seq }.forEach { point ->
             builder.append("   <trkpt lat=\"").append(point.latitude)

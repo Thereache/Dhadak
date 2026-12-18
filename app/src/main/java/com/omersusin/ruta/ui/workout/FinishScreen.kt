@@ -182,6 +182,7 @@ fun FinishContent(
     val end = Instant.ofEpochMilli(summary.endedAtMillis).atZone(ZoneId.systemDefault())
     val modeLabel = stringResource(
         when (summary.mode) {
+            "run" -> R.string.mode_run
             "dog" -> R.string.mode_dog
             "indoor" -> R.string.mode_indoor
             "wheelchair" -> R.string.mode_wheelchair
@@ -190,6 +191,7 @@ fun FinishContent(
     )
 
     val defaultTitle = when (summary.mode) {
+        "run" -> stringResource(R.string.finish_title_run)
         "dog" -> stringResource(R.string.finish_title_dog)
         "indoor" -> stringResource(R.string.finish_title_indoor)
         "wheelchair" -> stringResource(R.string.finish_title_wheelchair)

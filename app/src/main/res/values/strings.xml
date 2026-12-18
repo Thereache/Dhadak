@@ -47,6 +47,7 @@
 
     <!-- Walk modes. -->
     <string name="mode_walk">Walk</string>
+    <string name="mode_run">Run</string>
     <string name="mode_dog">Dog</string>
     <string name="mode_indoor">Indoor</string>
     <string name="mode_wheelchair">Wheelchair</string>
@@ -101,6 +102,7 @@
     <string name="finish_title_noon">Noon walk</string>
     <string name="finish_title_evening">Evening walk</string>
     <string name="finish_title_night">Night walk</string>
+    <string name="finish_title_run">Run</string>
     <string name="finish_title_dog">Dog walk</string>
     <string name="finish_title_indoor">Indoor walk</string>
     <string name="finish_title_wheelchair">Wheelchair walk</string>

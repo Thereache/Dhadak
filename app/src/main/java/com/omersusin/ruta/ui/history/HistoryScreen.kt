@@ -1010,6 +1010,7 @@ private fun EmptyMonth(
 
 /** Saved title first, then a localized auto title by mode or start hour. */
 private fun autoTitleRes(workout: WorkoutEntity): Int = when (workout.mode) {
+    "run" -> R.string.finish_title_run
     "dog" -> R.string.finish_title_dog
     "indoor" -> R.string.finish_title_indoor
     "wheelchair" -> R.string.finish_title_wheelchair
@@ -1178,6 +1179,7 @@ fun WorkoutDetailContent(
         paceSecondsPerKm = paceSecondsPerKm,
         temperatureC = workout.temperatureC,
         humidityPercent = workout.humidityPercent,
+        running = workout.mode == "run",
     )
 
     Column(

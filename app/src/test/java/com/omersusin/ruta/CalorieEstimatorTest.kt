@@ -82,4 +82,41 @@ class CalorieEstimatorTest {
             CalorieEstimator.estimateWalkKcal(1000.0, 0f, null, null, null),
         )
     }
+
+    @Test
+    fun runningUsesFlatFactorWithoutPaceBands() {
+        // 70 kg * 10 km * 1.05 = 735, at a fast and at a slow running pace.
+        val fast = CalorieEstimator.estimateWalkKcal(
+            distanceMeters = 10_000.0,
+            weightKg = 70f,
+            paceSecondsPerKm = 300.0,
+            temperatureC = null,
+            humidityPercent = null,
+            running = true,
+        )
+        val slow = CalorieEstimator.estimateWalkKcal(
+            distanceMeters = 10_000.0,
+            weightKg = 70f,
+            paceSecondsPerKm = 420.0,
+            temperatureC = null,
+            humidityPercent = null,
+            running = true,
+        )
+        assertEquals(735, fast)
+        assertEquals(735, slow)
+    }
+
+    @Test
+    fun runningStillGetsHeatFactor() {
+        // 735 * 1.09 = 801.15 at 35°C.
+        val kcal = CalorieEstimator.estimateWalkKcal(
+            distanceMeters = 10_000.0,
+            weightKg = 70f,
+            paceSecondsPerKm = 330.0,
+            temperatureC = 35f,
+            humidityPercent = null,
+            running = true,
+        )
+        assertEquals(801, kcal)
+    }
 }

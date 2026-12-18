@@ -633,6 +633,7 @@ fun StatsContent(
                             val maxMode = modeCounts.values.maxOrNull()?.coerceAtLeast(1) ?: 1
                             listOf(
                                 Triple("walk", R.string.mode_walk, RutaIconKey.Footsteps),
+                                Triple("run", R.string.mode_run, RutaIconKey.Gauge),
                                 Triple("dog", R.string.mode_dog, RutaIconKey.Dog),
                                 Triple("indoor", R.string.mode_indoor, RutaIconKey.House),
                                 Triple("wheelchair", R.string.mode_wheelchair, RutaIconKey.Route),

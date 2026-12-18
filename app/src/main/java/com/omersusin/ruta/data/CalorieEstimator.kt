@@ -16,10 +16,19 @@ import kotlin.math.roundToInt
 object CalorieEstimator {
 
     /**
+     * Running gross cost: about 1.0 kcal per kg per km of horizontal work plus
+     * a little resting metabolism. Roughly constant across paces, unlike
+     * walking, so run mode uses one factor instead of pace bands.
+     */
+    private const val RUN_KCAL_PER_KG_KM = 1.05
+
+    /**
      * @param paceSecondsPerKm moving pace, or null when unknown.
      * @param temperatureC air temperature at workout start, if fetched.
      * @param humidityPercent relative humidity %, if fetched.
      * @param ascentMeters total climbing, if known (delayed GPS-alt slice).
+     * @param running true for run mode: flat [RUN_KCAL_PER_KG_KM] cost per km,
+     *   pace bands are skipped because running cost barely depends on pace.
      */
     fun estimateWalkKcal(
         distanceMeters: Double,
@@ -28,13 +37,14 @@ object CalorieEstimator {
         temperatureC: Float?,
         humidityPercent: Int?,
         ascentMeters: Double = 0.0,
+        running: Boolean = false,
     ): Int {
         if (distanceMeters <= 0.0 || weightKg <= 0f) return 0
         val distanceKm = distanceMeters / 1000.0
-        var kcal = distanceKm * weightKg.toDouble()
+        var kcal = distanceKm * weightKg.toDouble() * (if (running) RUN_KCAL_PER_KG_KM else 1.0)
 
         val pace = paceSecondsPerKm
-        if (pace != null && pace > 0.0) {
+        if (!running && pace != null && pace > 0.0) {
             kcal *= when {
                 pace < 420.0 -> 1.08 // < 7'00"/km: brisk
                 pace < 540.0 -> 1.03 // 7'00"-9'00"

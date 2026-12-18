@@ -54,6 +54,19 @@ class RutaExporterTest {
     }
 
     @Test
+    fun gpxMarksRunModeAsRunning() {
+        val gpx = RutaExporter.workoutGpx(workout.copy(mode = "run"), points)
+        assertTrue(gpx.contains("<type>running</type>"))
+        assertTrue(gpx.contains("Ruta run "))
+    }
+
+    @Test
+    fun gpxKeepsWalkingTypeForWalks() {
+        val gpx = RutaExporter.workoutGpx(workout, points)
+        assertTrue(gpx.contains("<type>walking</type>"))
+    }
+
+    @Test
     fun gpxContainsTrackPointsInOrder() {
         val gpx = RutaExporter.workoutGpx(workout, points.reversed())
         assertTrue(gpx.contains("<gpx version=\"1.1\""))

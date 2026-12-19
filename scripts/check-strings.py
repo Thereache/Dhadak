@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Translation gate for Ruta.
 
-English is the source language in values/strings.xml. Turkish lives in
-values-tr/strings.xml. This script fails when the two files disagree on
-keys, empty values or format placeholders, so Weblate or a hand edit can
-never ship a crash from a broken format string.
+English is the source language in values/strings.xml. Ruta ships English
+only today. If a values-<code>/strings.xml translation is added later, this
+script fails when it disagrees with English on keys, empty values or format
+placeholders, so Weblate or a hand edit can never ship a crash from a broken
+format string.
 
 Run: python3 scripts/check-strings.py
 """
@@ -17,8 +18,8 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-BASE = ROOT / "app/src/main/res/values/strings.xml"
-TURKISH = ROOT / "app/src/main/res/values-tr/strings.xml"
+RES = ROOT / "app/src/main/res"
+BASE = RES / "values/strings.xml"
 LOCALES = ROOT / "app/src/main/res/xml/locales_config.xml"
 MANIFEST = ROOT / "app/src/main/AndroidManifest.xml"
 
@@ -65,27 +66,35 @@ def placeholders(text: str) -> set[str]:
 
 def main() -> None:
     base_root, base = load(BASE)
-    tr_root, tr = load(TURKISH)
 
     if base_root.get(TOOLS_LOCALE) != "en":
         fail("values/strings.xml must declare tools:locale=\"en\"")
 
-    missing = sorted(base.keys() - tr.keys())
-    if missing:
-        fail("Turkish is missing keys: " + ", ".join(missing))
-
-    extra = sorted(tr.keys() - base.keys())
-    if extra:
-        fail("Turkish has keys that English does not: " + ", ".join(extra))
-
-    for key in sorted(base):
-        base_placeholders = placeholders(base[key])
-        tr_placeholders = placeholders(tr[key])
-        if base_placeholders != tr_placeholders:
-            fail(
-                f"{key}: placeholders differ, English {sorted(base_placeholders)} "
-                f"vs Turkish {sorted(tr_placeholders)}"
-            )
+    # Any translation that exists must match English exactly.
+    translations = sorted(
+        path
+        for path in RES.glob("values-*/strings.xml")
+        if path.parent.name != "values-night"
+    )
+    codes = []
+    for path in translations:
+        code = path.parent.name.removeprefix("values-")
+        codes.append(code)
+        _, translated = load(path)
+        missing = sorted(base.keys() - translated.keys())
+        if missing:
+            fail(f"{code} is missing keys: " + ", ".join(missing))
+        extra = sorted(translated.keys() - base.keys())
+        if extra:
+            fail(f"{code} has keys that English does not: " + ", ".join(extra))
+        for key in sorted(base):
+            base_placeholders = placeholders(base[key])
+            other_placeholders = placeholders(translated[key])
+            if base_placeholders != other_placeholders:
+                fail(
+                    f"{key}: placeholders differ, English {sorted(base_placeholders)} "
+                    f"vs {code} {sorted(other_placeholders)}"
+                )
 
     if not LOCALES.is_file():
         fail("missing app/src/main/res/xml/locales_config.xml")
@@ -94,7 +103,7 @@ def main() -> None:
         node.get("{http://schemas.android.com/apk/res/android}name")
         for node in locale_root.findall("locale")
     }
-    for code in ("en", "tr"):
+    for code in ["en", *codes]:
         if code not in locales:
             fail(f"locales_config.xml is missing {code}")
 
@@ -102,7 +111,8 @@ def main() -> None:
     if 'android:localeConfig="@xml/locales_config"' not in manifest:
         fail("AndroidManifest.xml does not reference @xml/locales_config")
 
-    print(f"OK: {len(base)} translatable strings, English base, Turkish complete")
+    shipped = ", ".join(["English base", *codes]) if codes else "English only"
+    print(f"OK: {len(base)} translatable strings, {shipped}")
 
 
 if __name__ == "__main__":

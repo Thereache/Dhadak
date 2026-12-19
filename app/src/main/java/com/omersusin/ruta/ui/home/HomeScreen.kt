@@ -2,8 +2,6 @@ package com.omersusin.ruta.ui.home
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -17,10 +15,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -32,11 +28,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -55,7 +49,6 @@ import com.omersusin.ruta.ui.components.RutaIconKey
 import com.omersusin.ruta.ui.components.LocalRutaGlassBackdrop
 import com.omersusin.ruta.ui.components.RutaLabel
 import com.omersusin.ruta.ui.components.RutaMapGlassPill
-import com.omersusin.ruta.ui.components.RutaModeButton
 import com.omersusin.ruta.ui.components.RutaNavBar
 import com.omersusin.ruta.ui.components.RutaSheet
 import com.omersusin.ruta.ui.components.RutaStreakPill
@@ -87,22 +80,6 @@ import kotlin.math.roundToInt
  * into the two fields the ledger shows beside distance.
  */
 private const val STEPS_PER_MINUTE = 117.0
-
-private val ModeKeys = listOf(
-    "walk" to R.string.mode_walk,
-    "run" to R.string.mode_run,
-    "dog" to R.string.mode_dog,
-    "indoor" to R.string.mode_indoor,
-    "wheelchair" to R.string.mode_wheelchair,
-)
-
-private fun modeIcon(key: String): RutaIconKey = when (key) {
-    "run" -> RutaIconKey.Gauge
-    "dog" -> RutaIconKey.Dog
-    "indoor" -> RutaIconKey.House
-    "wheelchair" -> RutaIconKey.Heartpulse
-    else -> RutaIconKey.Footsteps
-}
 
 /**
  * Home, the ledger (v5 pattern A): map on top, rounded sheet overlapping it
@@ -209,11 +186,12 @@ fun HomeContent(
         weatherC = fetchTemperatureC(lat, lon) ?: weatherC
     }
 
-    var modeDialogOpen by remember { mutableStateOf(false) }
-    val modeLabel = stringResource(
-        ModeKeys.firstOrNull { it.first == selectedWalkMode }?.second ?: R.string.mode_walk,
-    )
-    val modeA11y = stringResource(R.string.home_mode_a11y, modeLabel)
+    // Run-only app: the workout mode is always "run". MainActivity still owns
+    // the mode state and its default is the legacy "walk", so set it from
+    // here until that state goes away with the Home rewrite.
+    LaunchedEffect(Unit) {
+        if (selectedWalkMode != "run") onWalkModeSelected("run")
+    }
     val dateText = dateFormat.format(LocalDate.ofEpochDay(todayEpochDay))
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -397,13 +375,6 @@ fun HomeContent(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            RutaModeButton(
-                                icon = modeIcon(selectedWalkMode),
-                                label = modeLabel,
-                                contentDescription = modeA11y,
-                                onClick = { modeDialogOpen = true },
-                            )
-                            Spacer(Modifier.width(10.dp))
                             RutaButton(
                                 text = stringResource(
                                     if (isRecording) R.string.home_recording else R.string.home_start_walk,
@@ -437,73 +408,6 @@ fun HomeContent(
                 }
             }
         }
-    }
-
-    if (modeDialogOpen) {
-        AlertDialog(
-            onDismissRequest = { modeDialogOpen = false },
-            shape = RoundedCornerShape(RutaRadii.xl),
-            containerColor = tokens.surface,
-            titleContentColor = tokens.ink,
-            textContentColor = tokens.ink,
-            title = {
-                Text(
-                    text = stringResource(R.string.home_mode_title),
-                    style = RutaType.heading,
-                )
-            },
-            text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    ModeKeys.forEach { (key, labelRes) ->
-                        val selected = key == selectedWalkMode
-                        val interaction = remember { MutableInteractionSource() }
-                        val pressed by interaction.collectIsPressedAsState()
-                        val overlay = tokens.ink.copy(alpha = if (tokens.isDark) 0.06f else 0.045f)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .background(if (pressed) overlay else Color.Transparent)
-                                .selectable(
-                                    selected = selected,
-                                    interactionSource = interaction,
-                                    indication = null,
-                                    role = Role.RadioButton,
-                                    onClick = {
-                                        haptics(RutaHaptic.Light)
-                                        onWalkModeSelected(key)
-                                        modeDialogOpen = false
-                                    },
-                                )
-                                .padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = stringResource(labelRes),
-                                style = RutaType.body,
-                                color = tokens.ink,
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (selected) {
-                                RutaIcon(
-                                    key = RutaIconKey.Check,
-                                    contentDescription = stringResource(R.string.home_mode_selected),
-                                    size = 20.dp,
-                                    tint = tokens.ink,
-                                )
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                RutaTextAction(
-                    text = stringResource(R.string.common_close),
-                    onClick = { modeDialogOpen = false },
-                    color = tokens.ink,
-                )
-            },
-        )
     }
 }
 

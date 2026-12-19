@@ -1,15 +1,15 @@
 # Translation guide
 
-English is the source language. Turkish is the first translation. The app
-follows the system language; on Android 13 and newer the system per-app
-language picker is enabled by `res/xml/locales_config.xml`.
+English is the source language and the only language Ruta ships today
+(Turkish was removed when the app became run only). The app follows the
+system language; on Android 13 and newer the system per-app language picker
+is enabled by `res/xml/locales_config.xml`.
 
 ## Files
 
 | Language | File | Role |
 |---|---|---|
 | English (`en`) | `app/src/main/res/values/strings.xml` | Source, always complete |
-| Turkish (`tr`) | `app/src/main/res/values-tr/strings.xml` | First translation |
 
 The default folder has no language suffix. That is what makes English the
 fallback on a device set to a language we do not ship yet.
@@ -59,11 +59,11 @@ the file mask and the placeholders.
 
 `scripts/check-strings.py` fails on:
 
-- a missing or extra key in Turkish
+- a missing or extra key in any translation that exists
 - an empty value
-- a placeholder set that differs between English and Turkish
+- a placeholder set that differs between English and a translation
 - a missing `tools:locale="en"` marker
-- a missing language in `locales_config.xml`
+- a language folder that is not listed in `locales_config.xml`
 - a manifest that does not reference the locale config
 
 The gate runs as the first CI step, before Gradle, so a broken string cannot

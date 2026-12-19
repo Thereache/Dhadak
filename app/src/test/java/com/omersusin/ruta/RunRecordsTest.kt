@@ -121,4 +121,29 @@ class RunRecordsTest {
         assertNull(summary.longestRunWorkoutId)
         assertTrue(summary.bestEfforts.isEmpty())
     }
+
+    @Test
+    fun cachedEffortsGiveTheSameSummary() {
+        val runs = listOf(
+            RunInput(10L, 6_000.0, track(listOf(6_000.0 to 5.0))),
+            RunInput(11L, 3_000.0, track(listOf(3_000.0 to 4.0))),
+        )
+        val direct = RunRecords.summarize(runs)
+        val cached = RunRecords.summarizeEfforts(runs.map(RunRecords::effortsOf))
+        assertEquals(direct, cached)
+    }
+
+    @Test
+    fun effortsOfListsOnlyReachedDistances() {
+        val efforts = RunRecords.effortsOf(RunInput(1L, 1_700.0, track(listOf(1_700.0 to 5.0))))
+        assertEquals(setOf(Effort.ONE_KM, Effort.ONE_MILE), efforts.millisByEffort.keys)
+    }
+
+    @Test
+    fun clockFormatsMinutesAndHours() {
+        assertEquals("0:59", RunRecords.formatClock(59L))
+        assertEquals("3:20", RunRecords.formatClock(200L))
+        assertEquals("1:02:05", RunRecords.formatClock(3_725L))
+        assertEquals("0:00", RunRecords.formatClock(-5L))
+    }
 }

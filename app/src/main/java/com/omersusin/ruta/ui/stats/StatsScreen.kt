@@ -621,6 +621,14 @@ fun StatsContent(
                     color = tokens.muted,
                 )
 
+                // Run best efforts (only once a run exists).
+                snapshot?.runRecords?.let { runRecords ->
+                    RunRecordsSection(
+                        summary = runRecords,
+                        fmtDistanceKm = ::fmtDistanceKm,
+                    )
+                }
+
                 // Mode distribution (from finished workouts).
                 val totalWalks = modeCounts.values.sum()
                 if (totalWalks > 0) {
@@ -820,7 +828,7 @@ private fun DeltaBlock(deltaPercent: Int) {
 }
 
 @Composable
-private fun SectionHeader(title: String, trailing: String?) {
+internal fun SectionHeader(title: String, trailing: String?) {
     val tokens = RutaThemeTokens.extended
     val fontScale = LocalDensity.current.fontScale
     if (fontScale >= 1.6f && trailing != null) {
@@ -1710,7 +1718,7 @@ private fun equivalenceSentence(
 }
 
 @Composable
-private fun RecordRow(
+internal fun RecordRow(
     icon: RutaIconKey,
     label: String,
     value: String,

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Stats ekranında koşu rekorları. -->
+    <string name="stats_run_records">Koşu rekorları</string>
+    <string name="stats_runs_count">%1$d koşu</string>
+    <string name="stats_run_longest">En uzun koşu</string>
+    <string name="stats_run_distance">Koşu mesafesi</string>
+    <string name="effort_one_km">En hızlı 1 km</string>
+    <string name="effort_one_mile">En hızlı 1 mil</string>
+    <string name="effort_five_km">En hızlı 5 km</string>
+    <string name="effort_ten_km">En hızlı 10 km</string>
+    <string name="effort_half_marathon">En hızlı yarı maraton</string>
+    <string name="effort_marathon">En hızlı maraton</string>
+</resources>

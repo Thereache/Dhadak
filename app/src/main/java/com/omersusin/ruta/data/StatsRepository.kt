@@ -6,8 +6,13 @@ import com.omersusin.ruta.data.db.WorkoutEntity
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 
 /** Aggregated lifetime stats + records + earned badges (all local). */
 data class StatsSnapshot(
@@ -28,11 +33,16 @@ data class StatsSnapshot(
     val bestStreakDays: Int = 0,
     /** Earned streak freezes (1 per 7 best-streak days, capped at 3). */
     val earnedFreezes: Int = 0,
+    /** Run best efforts (fastest 1 km, 5 km...). Null until first computed. */
+    val runRecords: RunRecords.Summary? = null,
 )
 
 class StatsRepository(private val database: RutaDatabase) {
     private val dailyDao = database.dailyStepsDao()
     private val workoutDao = database.workoutDao()
+
+    /** Finished runs never change, so each route is scanned once. */
+    private val effortCache = ConcurrentHashMap<Long, RunRecords.RunEfforts>()
 
     /** [goalSteps] is snapshotted per collection; recompute when it changes. */
     fun observeStats(
@@ -44,7 +54,8 @@ class StatsRepository(private val database: RutaDatabase) {
         workoutDao.observeFinishedWorkouts(),
         workoutDao.observeBreakCount(),
         workoutDao.observePhotoMarkerCount(),
-    ) { days, workouts, breaks, photos ->
+        observeRunRecords(),
+    ) { days, workouts, breaks, photos, runRecords ->
         val totalSteps = days.sumOf { it.steps }
         val totalKm = workouts.sumOf { it.distanceMeters } / 1000.0
         val bestDay = days.maxOfOrNull { it.steps } ?: 0L
@@ -97,6 +108,31 @@ class StatsRepository(private val database: RutaDatabase) {
             badgeProgress = badgeProgress,
             bestStreakDays = Achievements.bestStreakDays(inputs),
             earnedFreezes = Achievements.freezesEarned(inputs),
+            runRecords = runRecords,
         )
     }
+
+    /**
+     * Best efforts over all finished run mode workouts. Heavy work stays off
+     * the main thread, and the first emission is null so Stats never waits
+     * for the route scan.
+     */
+    private fun observeRunRecords(): Flow<RunRecords.Summary?> =
+        workoutDao.observeFinishedWorkouts()
+            .map<List<WorkoutEntity>, RunRecords.Summary?> { workouts ->
+                val efforts = workouts.filter { it.mode == "run" }.map { workout ->
+                    val cached = effortCache[workout.id]
+                    if (cached != null && cached.distanceMeters == workout.distanceMeters) {
+                        cached
+                    } else {
+                        val points = workoutDao.getRoutePointsOnce(workout.id)
+                        RunRecords.effortsOf(
+                            RunRecords.RunInput(workout.id, workout.distanceMeters, points),
+                        ).also { effortCache[workout.id] = it }
+                    }
+                }
+                RunRecords.summarizeEfforts(efforts)
+            }
+            .flowOn(Dispatchers.Default)
+            .onStart { emit(null) }
 }

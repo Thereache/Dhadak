@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:locale="en">
+    <!-- Run records on Stats. -->
+    <string name="stats_run_records">Run records</string>
+    <string name="stats_runs_count">%1$d runs</string>
+    <string name="stats_run_longest">Longest run</string>
+    <string name="stats_run_distance">Run distance</string>
+    <string name="effort_one_km">Fastest 1 km</string>
+    <string name="effort_one_mile">Fastest 1 mile</string>
+    <string name="effort_five_km">Fastest 5 km</string>
+    <string name="effort_ten_km">Fastest 10 km</string>
+    <string name="effort_half_marathon">Fastest half marathon</string>
+    <string name="effort_marathon">Fastest marathon</string>
+</resources>

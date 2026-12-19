@@ -1,6 +1,6 @@
 # Ruta
 
-A private-by-default step counter and walking tracker for Android:
+A private-by-default running tracker with a daily step counter for Android:
 no account, no ads, no paywall, no cloud sync, no analytics. Daily steps
 come from the hardware step-counter sensor and never need GPS. While a
 workout is recording, GPS routes are stored on the device only. The home
@@ -15,7 +15,7 @@ insights (your own Groq, OpenRouter, or Gemini key) send step and workout
 aggregates only, never GPS routes, notes, or photos, and only when you
 tap generate after consenting per provider.
 
-Turkish-first UI (English included), km/mi choice.
+English UI, km/mi choice.
 
 ## Status
 

@@ -35,6 +35,17 @@ object RunRecords {
         val points: List<RoutePointEntity>,
     )
 
+    /**
+     * Per-run result that can be cached: finished runs never change, so the
+     * costly route scan runs once per run, not once per screen refresh.
+     */
+    data class RunEfforts(
+        val workoutId: Long,
+        val distanceMeters: Double,
+        /** Fastest milliseconds per effort this run reached. */
+        val millisByEffort: Map<Effort, Double>,
+    )
+
     data class BestEffort(val effort: Effort, val seconds: Long, val workoutId: Long)
 
     data class Summary(
@@ -62,8 +73,23 @@ object RunRecords {
      */
     fun fastestMillis(points: List<RoutePointEntity>, targetMeters: Double): Double? {
         if (points.size < 2 || targetMeters <= 0.0) return null
-        val track = Track(points.sortedBy { it.seq })
-        if (track.total + TOLERANCE_METERS < targetMeters) return null
+        return fastest(Track(points.sortedBy { it.seq }), targetMeters)
+    }
+
+    /** Every effort [run] reached, from one pass over its route. */
+    fun effortsOf(run: RunInput): RunEfforts {
+        val millisByEffort = LinkedHashMap<Effort, Double>()
+        if (run.points.size >= 2) {
+            val track = Track(run.points.sortedBy { it.seq })
+            for (effort in Effort.values()) {
+                fastest(track, effort.meters)?.let { millisByEffort[effort] = it }
+            }
+        }
+        return RunEfforts(run.workoutId, run.distanceMeters, millisByEffort)
+    }
+
+    private fun fastest(track: Track, targetMeters: Double): Double? {
+        if (targetMeters <= 0.0 || track.total + TOLERANCE_METERS < targetMeters) return null
 
         var best = Double.POSITIVE_INFINITY
         fun consider(millis: Double) {
@@ -87,14 +113,30 @@ object RunRecords {
         return if (best.isFinite()) best else null
     }
 
+    /** "3:20" under an hour, "1:02:05" from one hour on. */
+    fun formatClock(totalSeconds: Long): String {
+        val seconds = totalSeconds.coerceAtLeast(0L)
+        val hours = seconds / 3600
+        val minutes = (seconds % 3600) / 60
+        val rest = seconds % 60
+        return if (hours > 0) {
+            "%d:%02d:%02d".format(hours, minutes, rest)
+        } else {
+            "%d:%02d".format(minutes, rest)
+        }
+    }
+
     /** Lifetime summary over [runs]: totals, longest run, best efforts. */
-    fun summarize(runs: List<RunInput>): Summary {
+    fun summarize(runs: List<RunInput>): Summary = summarizeEfforts(runs.map(::effortsOf))
+
+    /** Same as [summarize] for runs whose efforts are already computed. */
+    fun summarizeEfforts(runs: List<RunEfforts>): Summary {
         val longest = runs.maxByOrNull { it.distanceMeters }
         val efforts = Effort.values().mapNotNull { effort ->
             var bestMillis = Double.POSITIVE_INFINITY
             var bestWorkout = 0L
             for (run in runs) {
-                val millis = fastestMillis(run.points, effort.meters) ?: continue
+                val millis = run.millisByEffort[effort] ?: continue
                 if (millis < bestMillis) {
                     bestMillis = millis
                     bestWorkout = run.workoutId

@@ -31,21 +31,21 @@
     <string name="home_mode_title">Mode</string>
     <string name="home_mode_selected">Selected</string>
     <string name="home_mode_a11y">Mode: %1$s</string>
-    <string name="home_start_walk">Start</string>
-    <string name="home_recording">Walk in progress</string>
+    <string name="home_start_walk">Start run</string>
+    <string name="home_recording">Run in progress</string>
     <string name="home_settings_description">Settings</string>
     <string name="home_permission_title">Step access needed</string>
     <string name="home_permission_body">Ruta needs activity access to count steps in the background.</string>
     <string name="home_allow">Allow</string>
     <string name="home_calibration_title">Calibrate your stride</string>
-    <string name="home_calibration_body">Walk %1$d steps and Ruta saves your stride.</string>
+    <string name="home_calibration_body">Run %1$d steps and Ruta saves your stride.</string>
     <string name="home_calibration_start">Start</string>
     <string name="home_calibration_skip">Skip</string>
     <string name="common_close">Close</string>
     <string name="map_attribution" translatable="false">© OpenStreetMap</string>
     <string name="map_scale_100m" translatable="false">100 m</string>
 
-    <!-- Walk modes. -->
+    <!-- Workout modes. Walk, dog, indoor and wheelchair are kept to label old records. -->
     <string name="mode_walk">Walk</string>
     <string name="mode_run">Run</string>
     <string name="mode_dog">Dog</string>
@@ -53,7 +53,7 @@
     <string name="mode_wheelchair">Wheelchair</string>
     <!-- Live, the cockpit. -->
     <string name="live_gps_accuracy">GPS ±%1$d m</string>
-    <string name="live_today_walk">Today’s walk</string>
+    <string name="live_today_walk">Today’s run</string>
     <string name="live_recording">Recording</string>
     <string name="live_paused">Paused</string>
     <string name="live_waiting_location">Waiting for location</string>
@@ -83,16 +83,16 @@
     <!-- Finish, the receipt. -->
     <string name="finish_saved">Saved %1$s</string>
     <string name="finish_close">Close</string>
-    <string name="finish_edit_title">Edit walk name</string>
+    <string name="finish_edit_title">Edit run name</string>
     <string name="finish_per_km">Per km</string>
     <string name="finish_remainder">Last %1$s %2$s · %3$s</string>
     <string name="finish_note">Road note</string>
     <string name="finish_note_placeholder">Leave a sentence</string>
     <string name="finish_add_photo">Add photo</string>
-    <string name="finish_photo_no_route">Photo was not saved because the walk has no route point.</string>
-    <string name="finish_share">Share walk</string>
+    <string name="finish_photo_no_route">Photo was not saved because the run has no route point.</string>
+    <string name="finish_share">Share run</string>
     <string name="finish_done">Done</string>
-    <string name="finish_title_dialog">Walk name</string>
+    <string name="finish_title_dialog">Run name</string>
     <string name="finish_save">Save</string>
     <string name="finish_steps">Steps</string>
     <string name="finish_distance">Distance</string>
@@ -111,7 +111,7 @@
     <string name="finish_share_empty">No route to share</string>
     <!-- History, the archive. -->
     <string name="history_yesterday">Yesterday</string>
-    <string name="history_summary_walks">Walks</string>
+    <string name="history_summary_walks">Runs</string>
     <string name="history_goal_days">%1$d/%2$d</string>
     <string name="history_density">Step density</string>
     <string name="history_prev_month">Previous month</string>
@@ -120,7 +120,7 @@
     <string name="history_calendar_day">%1$s, %2$s steps</string>
     <string name="history_duration_min">%1$d min</string>
     <string name="history_empty_title">No tracks this month.</string>
-    <string name="history_empty_body">Your first walk fills this page.</string>
+    <string name="history_empty_body">Your first run fills this page.</string>
     <!-- Stats, the ledger of periods. -->
     <string name="stats_share_card">Share card</string>
     <string name="period_week">Week</string>
@@ -141,15 +141,15 @@
     <string name="stats_personal_records">Personal records</string>
     <string name="stats_all_time">All time</string>
     <string name="stats_record_total_steps">Total steps</string>
-    <string name="stats_record_walk_total">Walk distance</string>
+    <string name="stats_record_walk_total">Tracked distance</string>
     <string name="stats_record_best_day">Best day</string>
-    <string name="stats_record_longest_walk">Longest walk</string>
+    <string name="stats_record_longest_walk">Longest workout</string>
     <string name="stats_record_workouts">Workouts</string>
     <string name="stats_record_total_distance">Total distance (estimated)</string>
     <string name="stats_record_streak">Streak (freezes honored)</string>
     <string name="stats_record_streak_value">%1$d days · best %2$d days · %3$d freezes</string>
     <string name="stats_mode_distribution">Mode distribution</string>
-    <string name="stats_walks_count">%1$d walks</string>
+    <string name="stats_walks_count">%1$d workouts</string>
     <string name="stats_badges_summary">%1$d/%2$d badges</string>
     <string name="stats_badges_local">Badges are computed on your device.</string>
     <string name="stats_journeys">Journeys</string>
@@ -157,7 +157,7 @@
     <string name="stats_challenge_done">This month\'s goal is complete.</string>
     <string name="stats_challenge_left">%1$s left to finish.</string>
     <string name="stats_journey_done">Completed. What a journey.</string>
-    <string name="stats_journey_start">Starts with your first GPS walk; only walks count.</string>
+    <string name="stats_journey_start">Starts with your first GPS run; only recorded workouts count.</string>
     <string name="stats_journey_next">Next stop: %1$s · %2$s left</string>
     <string name="stats_completed_journeys">Completed journeys: %1$s</string>
     <string name="stats_insights">Insights</string>
@@ -169,7 +169,7 @@
     <string name="stats_ai_key_body">Last 28 days of step averages are commented by %1$s.</string>
     <string name="stats_ai_footer">AI commentary · via %1$s · numbers computed on device; not medical advice.</string>
     <string name="stats_ai_consent_title">Data sharing consent</string>
-    <string name="stats_ai_consent_body">These are sent to %1$s: last 28 days of daily steps and average, previous 28 days average, last 56 days weekday averages, walk count in the last 90 days and distance, duration, pace and mode of up to 10 walks. Location, route, notes, photos, height and weight are not sent. %2$s Consent is tied to the selected provider; changing providers asks again. You can opt out anytime by deleting the key in Settings.</string>
+    <string name="stats_ai_consent_body">These are sent to %1$s: last 28 days of daily steps and average, previous 28 days average, last 56 days weekday averages, workout count in the last 90 days and distance, duration, pace and mode of up to 10 workouts. Location, route, notes, photos, height and weight are not sent. %2$s Consent is tied to the selected provider; changing providers asks again. You can opt out anytime by deleting the key in Settings.</string>
     <string name="stats_ai_consent_confirm">Got it, comment</string>
     <string name="stats_density">Step density</string>
     <string name="stats_month_summary">%1$s steps · ≈ %2$s</string>
@@ -185,8 +185,8 @@
     <string name="stats_correct_body">Enter the right number for steps missed while the phone was away.</string>
     <string name="stats_save">Save</string>
     <string name="stats_equiv_first">Your first kilometers are waiting.</string>
-    <string name="stats_equiv_bridge_pct">You walked %1$d%% of the Bosphorus Bridge length.</string>
-    <string name="stats_equiv_times">You walked %1$s times the distance of %2$s.</string>
+    <string name="stats_equiv_bridge_pct">You covered %1$d%% of the Bosphorus Bridge length.</string>
+    <string name="stats_equiv_times">You covered %1$s times the distance of %2$s.</string>
     <string name="stats_landmark_bridge">the Bosphorus Bridge</string>
     <string name="stats_landmark_marathon">a marathon</string>
     <string name="stats_landmark_istanbul_ankara">Istanbul-Ankara</string>
@@ -196,7 +196,7 @@
     <string name="settings_back">Back</string>
     <string name="settings_promise_title">No account, no cloud</string>
     <string name="settings_promise_body">Everything stays on this device.</string>
-    <string name="settings_section_walk">Walking</string>
+    <string name="settings_section_walk">Running</string>
     <string name="settings_section_notifications">Notifications</string>
     <string name="settings_section_data">Data</string>
     <string name="settings_section_app">App</string>
@@ -210,7 +210,7 @@
     <string name="settings_stride">Stride length</string>
     <string name="settings_stride_desc">Distance = steps × stride length. Average adult stride is about 0,74 m.</string>
     <string name="settings_stride_from_height">Use height: %1$s m</string>
-    <string name="settings_stride_calibrate">Start 100 m calibration walk</string>
+    <string name="settings_stride_calibrate">Start 100 m calibration run</string>
     <string name="settings_profile">Profile</string>
     <string name="settings_profile_desc">Height feeds the stride suggestion; weight feeds the calorie estimate. Both stay on device.</string>
     <string name="settings_height">Height</string>
@@ -219,11 +219,11 @@
     <string name="settings_auto_pause_desc">Break time is subtracted from moving time.</string>
     <string name="settings_voice_cues">Voice cues</string>
     <string name="settings_voice_cues_desc">Speaks distance and breaks at every kilometer.</string>
-    <string name="settings_smart_detect">Smart walk detection</string>
-    <string name="settings_smart_detect_desc">Suggests recording when your cadence looks like a walk.</string>
+    <string name="settings_smart_detect">Smart activity detection</string>
+    <string name="settings_smart_detect_desc">Suggests recording when your cadence looks like steady movement.</string>
     <string name="settings_auto_record">Auto record</string>
     <string name="settings_auto_record_desc">Starts recording on detection; when off, asks by notification.</string>
-    <string name="settings_auto_record_delay">Minutes of steady walking before auto start?</string>
+    <string name="settings_auto_record_delay">Minutes of steady movement before auto start?</string>
     <string name="settings_markers">Marker buttons</string>
     <string name="settings_markers_desc">Shows marker and photo buttons on the live screen.</string>
     <string name="settings_now_playing">Now playing</string>
@@ -288,8 +288,8 @@
     <string name="history_map_explored">Areas explored: %1$s</string>
     <string name="history_map_new_this_month">New this month: %1$s</string>
     <string name="history_map_total">Total %1$s</string>
-    <string name="history_map_empty">No walk drawn yet. Your map starts filling with your first loop.</string>
-    <string name="history_detail_title">Walk detail</string>
+    <string name="history_map_empty">No run drawn yet. Your map starts filling with your first loop.</string>
+    <string name="history_detail_title">Run detail</string>
     <string name="history_detail_share_gpx">Share GPX</string>
     <string name="history_detail_share_kml">Share KML</string>
     <string name="history_detail_distance">Distance</string>
@@ -299,7 +299,7 @@
     <string name="history_detail_pace">Average pace</string>
     <string name="history_detail_calories">Calories</string>
     <string name="history_detail_kcal">%1$d kcal (estimated)</string>
-    <string name="history_replay">Replay walk</string>
+    <string name="history_replay">Replay run</string>
     <string name="history_replay_pause">Pause</string>
     <string name="history_replay_restart">Replay from start</string>
     <string name="history_replay_resume">Resume</string>
@@ -348,12 +348,12 @@
     <string name="backup_share">Share backup</string>
     <string name="csv_ready">CSV ready: %1$s</string>
     <string name="csv_share">Share CSV</string>
-    <string name="route_missing">This walk has no route points</string>
+    <string name="route_missing">This run has no route points</string>
     <string name="kml_share">Share KML</string>
     <string name="gpx_share">Share GPX</string>
-    <string name="restore_blocked_recording">Restore is not possible while recording; finish the walk first.</string>
+    <string name="restore_blocked_recording">Restore is not possible while recording; finish the run first.</string>
     <string name="restore_file_unreadable">File could not be read</string>
-    <string name="restore_done">Restored: %1$d days, %2$d walks</string>
+    <string name="restore_done">Restored: %1$d days, %2$d workouts</string>
     <string name="restore_failed">Restore failed: %1$s</string>
     <string name="restore_invalid">invalid file</string>
     <string name="ai_need_key_for_models">Write or save a key first for the model list</string>
@@ -367,9 +367,9 @@
     <string name="ai_need_key">Write or save a key first</string>
     <string name="ai_connection_ok">Connection OK (%1$s)</string>
     <string name="ai_connection_failed">Connection failed: %1$s</string>
-    <string name="share_no_workout">Record a walk first</string>
+    <string name="share_no_workout">Record a run first</string>
     <string name="share_month_empty">No records for this month</string>
-    <string name="start_permission_needed">Activity and location permission are required for a walk</string>
+    <string name="start_permission_needed">Activity and location permission are required for a run</string>
     <string name="badge_first_steps_title">First Steps</string>
     <string name="badge_first_steps_subtitle">Your first step was saved</string>
     <string name="badge_day_10k_title">10K Day</string>
@@ -399,37 +399,37 @@
     <string name="badge_steps_1m_title">1 Million Steps</string>
     <string name="badge_steps_1m_subtitle">You reached 1,000,000 total steps</string>
     <string name="badge_km_10_title">10 Kilometers</string>
-    <string name="badge_km_10_subtitle">You walked 10 km in total</string>
+    <string name="badge_km_10_subtitle">You covered 10 km in total</string>
     <string name="badge_km_42_2_title">Marathon Distance</string>
-    <string name="badge_km_42_2_subtitle">You walked 42.2 km in total</string>
+    <string name="badge_km_42_2_subtitle">You covered 42.2 km in total</string>
     <string name="badge_km_100_title">100 Kilometers</string>
-    <string name="badge_km_100_subtitle">You walked 100 km in total</string>
+    <string name="badge_km_100_subtitle">You covered 100 km in total</string>
     <string name="badge_km_500_title">500 Kilometers</string>
-    <string name="badge_km_500_subtitle">You walked 500 km in total</string>
-    <string name="badge_first_walk_title">First Walk</string>
-    <string name="badge_first_walk_subtitle">Your first GPS walk is done</string>
-    <string name="badge_walks_10_title">10 Walks</string>
-    <string name="badge_walks_10_subtitle">You recorded 10 GPS walks</string>
-    <string name="badge_walks_50_title">50 Walks</string>
-    <string name="badge_walks_50_subtitle">You recorded 50 GPS walks</string>
-    <string name="badge_walks_100_title">100 Walks</string>
-    <string name="badge_walks_100_subtitle">You recorded 100 GPS walks</string>
-    <string name="badge_walk_5km_title">5K Walk</string>
-    <string name="badge_walk_5km_subtitle">You walked 5 km in one go</string>
-    <string name="badge_long_walk_title">10K Walk</string>
-    <string name="badge_long_walk_subtitle">You walked 10 km in one go</string>
-    <string name="badge_walk_21_1km_title">Half Marathon Walk</string>
-    <string name="badge_walk_21_1km_subtitle">You walked 21.1 km in one go</string>
-    <string name="badge_walk_42_2km_title">Marathon Walk</string>
-    <string name="badge_walk_42_2km_subtitle">You walked 42.2 km in one go</string>
-    <string name="badge_walk_1h_title">1 Hour Walk</string>
+    <string name="badge_km_500_subtitle">You covered 500 km in total</string>
+    <string name="badge_first_walk_title">First Run</string>
+    <string name="badge_first_walk_subtitle">Your first GPS run is done</string>
+    <string name="badge_walks_10_title">10 Runs</string>
+    <string name="badge_walks_10_subtitle">You recorded 10 GPS runs</string>
+    <string name="badge_walks_50_title">50 Runs</string>
+    <string name="badge_walks_50_subtitle">You recorded 50 GPS runs</string>
+    <string name="badge_walks_100_title">100 Runs</string>
+    <string name="badge_walks_100_subtitle">You recorded 100 GPS runs</string>
+    <string name="badge_walk_5km_title">5K Run</string>
+    <string name="badge_walk_5km_subtitle">You ran 5 km in one go</string>
+    <string name="badge_long_walk_title">10K Run</string>
+    <string name="badge_long_walk_subtitle">You ran 10 km in one go</string>
+    <string name="badge_walk_21_1km_title">Half Marathon Run</string>
+    <string name="badge_walk_21_1km_subtitle">You ran 21.1 km in one go</string>
+    <string name="badge_walk_42_2km_title">Marathon Run</string>
+    <string name="badge_walk_42_2km_subtitle">You ran 42.2 km in one go</string>
+    <string name="badge_walk_1h_title">1 Hour Run</string>
     <string name="badge_walk_1h_subtitle">You moved for 1 hour in one go</string>
-    <string name="badge_walk_2h_title">2 Hour Walk</string>
+    <string name="badge_walk_2h_title">2 Hour Run</string>
     <string name="badge_walk_2h_subtitle">You moved for 2 hours in one go</string>
     <string name="badge_breaks_10_title">Break Master</string>
     <string name="badge_breaks_10_subtitle">10 break points were marked</string>
     <string name="badge_photo_first_title">Photo Point</string>
     <string name="badge_photo_first_subtitle">Your first photo marker</string>
-    <string name="badge_night_owl_title">Night Walker</string>
-    <string name="badge_night_owl_subtitle">You took a walk after midnight</string>
+    <string name="badge_night_owl_title">Night Runner</string>
+    <string name="badge_night_owl_subtitle">You went for a run after midnight</string>
 </resources>

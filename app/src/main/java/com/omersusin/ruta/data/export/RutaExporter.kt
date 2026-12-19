@@ -160,10 +160,10 @@ object RutaExporter {
         val root = try {
             JSONObject(text)
         } catch (e: Exception) {
-            throw IllegalArgumentException("Geçerli bir Ruta yedeği değil", e)
+            throw IllegalArgumentException("Not a valid Ruta backup", e)
         }
         if (root.optString("format") != "ruta-backup" || root.optInt("version", 0) != 1) {
-            throw IllegalArgumentException("Desteklenmeyen yedek biçimi")
+            throw IllegalArgumentException("Unsupported backup format")
         }
         val days = mutableListOf<DailyStepsEntity>()
         val daysArray = root.optJSONArray("dailySteps") ?: JSONArray()

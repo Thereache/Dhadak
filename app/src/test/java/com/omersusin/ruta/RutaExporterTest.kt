@@ -34,7 +34,7 @@ class RutaExporterTest {
         BreakMarkerEntity(
             id = 3, workoutId = 7, latitude = 41.01, longitude = 28.98,
             startedAtMillis = 1_700_001_000_000L, endedAtMillis = 1_700_001_600_000L,
-            kind = "marker", photoPath = "/secret/photo.jpg", note = "deniz kenarı",
+            kind = "marker", photoPath = "/secret/photo.jpg", note = "seaside",
         ),
     )
 
@@ -104,7 +104,7 @@ class RutaExporterTest {
         assertNull(parsed.workouts[0].workout.windKph)
         assertEquals(2, parsed.workouts[0].points.size)
         assertEquals("41.0082", parsed.workouts[0].points[0].latitude.toString().take(7))
-        assertEquals("deniz kenarı", parsed.workouts[0].markers[0].note)
+        assertEquals("seaside", parsed.workouts[0].markers[0].note)
         assertNull(parsed.workouts[0].markers[0].photoPath)
     }
 

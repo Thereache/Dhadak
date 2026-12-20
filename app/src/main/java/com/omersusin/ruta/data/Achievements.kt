@@ -105,7 +105,7 @@ object Achievements {
      * Machine readable side of a badge: stable id, shelf family, the
      * [target] in the same unit as [AchievementProgress.current]
      * (steps for step badges, days for streaks, metres for distance
-     * badges, seconds for duration badges) and a short Turkish [unit]
+     * badges, seconds for duration badges) and a short English [unit]
      * label for Pass 4 progress text.
      */
     data class BadgeDefinition(
@@ -139,128 +139,128 @@ object Achievements {
     // resources keyed by badge id; add those strings with any new badge.
     private val catalog: List<CatalogEntry> = listOf(
         CatalogEntry(
-            Badge("first_steps", "İlk Adımlar", "İlk adımın kaydedildi", BadgeIcon.STEP, "1", 0xFFE8502F, BadgeFamily.LIFETIME),
-            BadgeDefinition("first_steps", BadgeFamily.LIFETIME, 1.0, "adım", Metric.TOTAL_STEPS),
+            Badge("first_steps", "First Steps", "Your first step was saved", BadgeIcon.STEP, "1", 0xFFE8502F, BadgeFamily.LIFETIME),
+            BadgeDefinition("first_steps", BadgeFamily.LIFETIME, 1.0, "steps", Metric.TOTAL_STEPS),
         ),
         CatalogEntry(
-            Badge("day_10k", "10K'lık Gün", "Bir günde 10.000 adım", BadgeIcon.DAY, "10K", 0xFFE8502F, BadgeFamily.DAILY_STEPS),
-            BadgeDefinition("day_10k", BadgeFamily.DAILY_STEPS, 10_000.0, "adım", Metric.BEST_DAY_STEPS),
+            Badge("day_10k", "10K Day", "10,000 steps in a day", BadgeIcon.DAY, "10K", 0xFFE8502F, BadgeFamily.DAILY_STEPS),
+            BadgeDefinition("day_10k", BadgeFamily.DAILY_STEPS, 10_000.0, "steps", Metric.BEST_DAY_STEPS),
         ),
         CatalogEntry(
-            Badge("day_15k", "15K'lık Gün", "Bir günde 15.000 adım", BadgeIcon.DAY, "15K", 0xFF0E7C66, BadgeFamily.DAILY_STEPS),
-            BadgeDefinition("day_15k", BadgeFamily.DAILY_STEPS, 15_000.0, "adım", Metric.BEST_DAY_STEPS),
+            Badge("day_15k", "15K Day", "15,000 steps in a day", BadgeIcon.DAY, "15K", 0xFF0E7C66, BadgeFamily.DAILY_STEPS),
+            BadgeDefinition("day_15k", BadgeFamily.DAILY_STEPS, 15_000.0, "steps", Metric.BEST_DAY_STEPS),
         ),
         CatalogEntry(
-            Badge("day_20k", "20K'lık Gün", "Bir günde 20.000 adım", BadgeIcon.DAY, "20K", 0xFFE9A13B, BadgeFamily.DAILY_STEPS),
-            BadgeDefinition("day_20k", BadgeFamily.DAILY_STEPS, 20_000.0, "adım", Metric.BEST_DAY_STEPS),
+            Badge("day_20k", "20K Day", "20,000 steps in a day", BadgeIcon.DAY, "20K", 0xFFE9A13B, BadgeFamily.DAILY_STEPS),
+            BadgeDefinition("day_20k", BadgeFamily.DAILY_STEPS, 20_000.0, "steps", Metric.BEST_DAY_STEPS),
         ),
         CatalogEntry(
-            Badge("day_30k", "Ultra Gün", "Bir günde 30.000 adım", BadgeIcon.DAY, "30K", 0xFF7C3AED, BadgeFamily.DAILY_STEPS),
-            BadgeDefinition("day_30k", BadgeFamily.DAILY_STEPS, 30_000.0, "adım", Metric.BEST_DAY_STEPS),
+            Badge("day_30k", "Ultra Day", "30,000 steps in a day", BadgeIcon.DAY, "30K", 0xFF7C3AED, BadgeFamily.DAILY_STEPS),
+            BadgeDefinition("day_30k", BadgeFamily.DAILY_STEPS, 30_000.0, "steps", Metric.BEST_DAY_STEPS),
         ),
         CatalogEntry(
-            Badge("day_50k", "50K'lık Gün", "Bir günde 50.000 adım", BadgeIcon.DAY, "50K", 0xFFE8502F, BadgeFamily.DAILY_STEPS),
-            BadgeDefinition("day_50k", BadgeFamily.DAILY_STEPS, 50_000.0, "adım", Metric.BEST_DAY_STEPS),
+            Badge("day_50k", "50K Day", "50,000 steps in a day", BadgeIcon.DAY, "50K", 0xFFE8502F, BadgeFamily.DAILY_STEPS),
+            BadgeDefinition("day_50k", BadgeFamily.DAILY_STEPS, 50_000.0, "steps", Metric.BEST_DAY_STEPS),
         ),
         CatalogEntry(
-            Badge("streak_3", "3 Gün Seri", "Hedefine 3 gün üst üste ulaştın", BadgeIcon.STREAK, "3", 0xFFE8502F, BadgeFamily.STREAK),
-            BadgeDefinition("streak_3", BadgeFamily.STREAK, 3.0, "gün", Metric.BEST_STREAK_DAYS),
+            Badge("streak_3", "3 Day Streak", "You reached your goal 3 days in a row", BadgeIcon.STREAK, "3", 0xFFE8502F, BadgeFamily.STREAK),
+            BadgeDefinition("streak_3", BadgeFamily.STREAK, 3.0, "days", Metric.BEST_STREAK_DAYS),
         ),
         CatalogEntry(
-            Badge("streak_7", "7 Gün Seri", "Hedefine 7 gün üst üste ulaştın", BadgeIcon.STREAK, "7", 0xFFE8502F, BadgeFamily.STREAK),
-            BadgeDefinition("streak_7", BadgeFamily.STREAK, 7.0, "gün", Metric.BEST_STREAK_DAYS),
+            Badge("streak_7", "7 Day Streak", "You reached your goal 7 days in a row", BadgeIcon.STREAK, "7", 0xFFE8502F, BadgeFamily.STREAK),
+            BadgeDefinition("streak_7", BadgeFamily.STREAK, 7.0, "days", Metric.BEST_STREAK_DAYS),
         ),
         CatalogEntry(
-            Badge("streak_14", "14 Gün Seri", "Hedefine 14 gün üst üste ulaştın", BadgeIcon.STREAK, "14", 0xFF0E7C66, BadgeFamily.STREAK),
-            BadgeDefinition("streak_14", BadgeFamily.STREAK, 14.0, "gün", Metric.BEST_STREAK_DAYS),
+            Badge("streak_14", "14 Day Streak", "You reached your goal 14 days in a row", BadgeIcon.STREAK, "14", 0xFF0E7C66, BadgeFamily.STREAK),
+            BadgeDefinition("streak_14", BadgeFamily.STREAK, 14.0, "days", Metric.BEST_STREAK_DAYS),
         ),
         CatalogEntry(
-            Badge("streak_30", "30 Gün Seri", "Hedefine 30 gün üst üste ulaştın", BadgeIcon.STREAK, "30", 0xFF2456C8, BadgeFamily.STREAK),
-            BadgeDefinition("streak_30", BadgeFamily.STREAK, 30.0, "gün", Metric.BEST_STREAK_DAYS),
+            Badge("streak_30", "30 Day Streak", "You reached your goal 30 days in a row", BadgeIcon.STREAK, "30", 0xFF2456C8, BadgeFamily.STREAK),
+            BadgeDefinition("streak_30", BadgeFamily.STREAK, 30.0, "days", Metric.BEST_STREAK_DAYS),
         ),
         CatalogEntry(
-            Badge("streak_100", "100 Gün Seri", "Hedefine 100 gün üst üste ulaştın", BadgeIcon.STREAK, "100", 0xFF7C3AED, BadgeFamily.STREAK),
-            BadgeDefinition("streak_100", BadgeFamily.STREAK, 100.0, "gün", Metric.BEST_STREAK_DAYS),
+            Badge("streak_100", "100 Day Streak", "You reached your goal 100 days in a row", BadgeIcon.STREAK, "100", 0xFF7C3AED, BadgeFamily.STREAK),
+            BadgeDefinition("streak_100", BadgeFamily.STREAK, 100.0, "days", Metric.BEST_STREAK_DAYS),
         ),
         CatalogEntry(
-            Badge("week_70k", "70K Haftası", "7 günde toplam 70.000 adım", BadgeIcon.DAY, "70K", 0xFFE9A13B, BadgeFamily.WEEKLY),
-            BadgeDefinition("week_70k", BadgeFamily.WEEKLY, 70_000.0, "adım", Metric.ROLLING_WINDOW_STEPS),
+            Badge("week_70k", "70K Week", "70,000 steps in 7 days", BadgeIcon.DAY, "70K", 0xFFE9A13B, BadgeFamily.WEEKLY),
+            BadgeDefinition("week_70k", BadgeFamily.WEEKLY, 70_000.0, "steps", Metric.ROLLING_WINDOW_STEPS),
         ),
         CatalogEntry(
-            Badge("goal_5_in_7", "Haftada 5 Gün", "7 günde 5 gün hedefine ulaştın", BadgeIcon.STREAK, "5/7", 0xFF2FA84F, BadgeFamily.WEEKLY),
-            BadgeDefinition("goal_5_in_7", BadgeFamily.WEEKLY, 5.0, "gün", Metric.GOAL_DAYS_IN_WINDOW),
+            Badge("goal_5_in_7", "5 Days a Week", "You reached your goal 5 of 7 days", BadgeIcon.STREAK, "5/7", 0xFF2FA84F, BadgeFamily.WEEKLY),
+            BadgeDefinition("goal_5_in_7", BadgeFamily.WEEKLY, 5.0, "days", Metric.GOAL_DAYS_IN_WINDOW),
         ),
         CatalogEntry(
-            Badge("steps_1m", "1 Milyon Adım", "Toplam 1.000.000 adıma ulaştın", BadgeIcon.STEP, "1M", 0xFF2456C8, BadgeFamily.LIFETIME),
-            BadgeDefinition("steps_1m", BadgeFamily.LIFETIME, 1_000_000.0, "adım", Metric.TOTAL_STEPS),
+            Badge("steps_1m", "1 Million Steps", "You reached 1,000,000 total steps", BadgeIcon.STEP, "1M", 0xFF2456C8, BadgeFamily.LIFETIME),
+            BadgeDefinition("steps_1m", BadgeFamily.LIFETIME, 1_000_000.0, "steps", Metric.TOTAL_STEPS),
         ),
         CatalogEntry(
-            Badge("km_10", "10 Kilometre", "Toplam 10 km yürüdün", BadgeIcon.DISTANCE, "10", 0xFFE9A13B, BadgeFamily.LIFETIME),
-            BadgeDefinition("km_10", BadgeFamily.LIFETIME, 10_000.0, "metre", Metric.LIFETIME_DISTANCE_METERS),
+            Badge("km_10", "10 Kilometers", "You covered 10 km in total", BadgeIcon.DISTANCE, "10", 0xFFE9A13B, BadgeFamily.LIFETIME),
+            BadgeDefinition("km_10", BadgeFamily.LIFETIME, 10_000.0, "meters", Metric.LIFETIME_DISTANCE_METERS),
         ),
         CatalogEntry(
-            Badge("km_42_2", "Maraton Mesafesi", "Toplam 42,2 km yürüdün", BadgeIcon.DISTANCE, "42,2", 0xFFE8502F, BadgeFamily.LIFETIME),
-            BadgeDefinition("km_42_2", BadgeFamily.LIFETIME, 42_200.0, "metre", Metric.LIFETIME_DISTANCE_METERS),
+            Badge("km_42_2", "Marathon Distance", "You covered 42.2 km in total", BadgeIcon.DISTANCE, "42.2", 0xFFE8502F, BadgeFamily.LIFETIME),
+            BadgeDefinition("km_42_2", BadgeFamily.LIFETIME, 42_200.0, "meters", Metric.LIFETIME_DISTANCE_METERS),
         ),
         CatalogEntry(
-            Badge("km_100", "100 Kilometre", "Toplam 100 km yürüdün", BadgeIcon.ROUTE, "100", 0xFF2456C8, BadgeFamily.LIFETIME),
-            BadgeDefinition("km_100", BadgeFamily.LIFETIME, 100_000.0, "metre", Metric.LIFETIME_DISTANCE_METERS),
+            Badge("km_100", "100 Kilometers", "You covered 100 km in total", BadgeIcon.ROUTE, "100", 0xFF2456C8, BadgeFamily.LIFETIME),
+            BadgeDefinition("km_100", BadgeFamily.LIFETIME, 100_000.0, "meters", Metric.LIFETIME_DISTANCE_METERS),
         ),
         CatalogEntry(
-            Badge("km_500", "500 Kilometre", "Toplam 500 km yürüdün", BadgeIcon.ROUTE, "500", 0xFF7C3AED, BadgeFamily.LIFETIME),
-            BadgeDefinition("km_500", BadgeFamily.LIFETIME, 500_000.0, "metre", Metric.LIFETIME_DISTANCE_METERS),
+            Badge("km_500", "500 Kilometers", "You covered 500 km in total", BadgeIcon.ROUTE, "500", 0xFF7C3AED, BadgeFamily.LIFETIME),
+            BadgeDefinition("km_500", BadgeFamily.LIFETIME, 500_000.0, "meters", Metric.LIFETIME_DISTANCE_METERS),
         ),
         CatalogEntry(
-            Badge("first_walk", "İlk Yürüyüş", "İlk GPS yürüyüşün bitti", BadgeIcon.WALK, "1", 0xFF2FA84F, BadgeFamily.WALK),
-            BadgeDefinition("first_walk", BadgeFamily.WALK, 1.0, "yürüyüş", Metric.WORKOUT_COUNT),
+            Badge("first_walk", "First Run", "Your first GPS run is done", BadgeIcon.WALK, "1", 0xFF2FA84F, BadgeFamily.WALK),
+            BadgeDefinition("first_walk", BadgeFamily.WALK, 1.0, "runs", Metric.WORKOUT_COUNT),
         ),
         CatalogEntry(
-            Badge("walks_10", "10 Yürüyüş", "10 GPS yürüyüşü kaydettin", BadgeIcon.WALK, "10", 0xFF2FA84F, BadgeFamily.WALK),
-            BadgeDefinition("walks_10", BadgeFamily.WALK, 10.0, "yürüyüş", Metric.WORKOUT_COUNT),
+            Badge("walks_10", "10 Runs", "You recorded 10 GPS runs", BadgeIcon.WALK, "10", 0xFF2FA84F, BadgeFamily.WALK),
+            BadgeDefinition("walks_10", BadgeFamily.WALK, 10.0, "runs", Metric.WORKOUT_COUNT),
         ),
         CatalogEntry(
-            Badge("walks_50", "50 Yürüyüş", "50 GPS yürüyüşü kaydettin", BadgeIcon.WALK, "50", 0xFF0E7C66, BadgeFamily.WALK),
-            BadgeDefinition("walks_50", BadgeFamily.WALK, 50.0, "yürüyüş", Metric.WORKOUT_COUNT),
+            Badge("walks_50", "50 Runs", "You recorded 50 GPS runs", BadgeIcon.WALK, "50", 0xFF0E7C66, BadgeFamily.WALK),
+            BadgeDefinition("walks_50", BadgeFamily.WALK, 50.0, "runs", Metric.WORKOUT_COUNT),
         ),
         CatalogEntry(
-            Badge("walks_100", "100 Yürüyüş", "100 GPS yürüyüşü kaydettin", BadgeIcon.WALK, "100", 0xFF2456C8, BadgeFamily.WALK),
-            BadgeDefinition("walks_100", BadgeFamily.WALK, 100.0, "yürüyüş", Metric.WORKOUT_COUNT),
+            Badge("walks_100", "100 Runs", "You recorded 100 GPS runs", BadgeIcon.WALK, "100", 0xFF2456C8, BadgeFamily.WALK),
+            BadgeDefinition("walks_100", BadgeFamily.WALK, 100.0, "runs", Metric.WORKOUT_COUNT),
         ),
         CatalogEntry(
-            Badge("walk_5km", "5K Yürüyüşü", "Tek seferde 5 km yürüdün", BadgeIcon.ROUTE, "5K", 0xFF2FA84F, BadgeFamily.WALK),
-            BadgeDefinition("walk_5km", BadgeFamily.WALK, 5_000.0, "metre", Metric.LONGEST_WALK_METERS),
+            Badge("walk_5km", "5K Run", "You ran 5 km in one go", BadgeIcon.ROUTE, "5K", 0xFF2FA84F, BadgeFamily.WALK),
+            BadgeDefinition("walk_5km", BadgeFamily.WALK, 5_000.0, "meters", Metric.LONGEST_WALK_METERS),
         ),
         CatalogEntry(
-            Badge("long_walk", "10K Yürüyüşü", "Tek seferde 10 km yürüdün", BadgeIcon.ROUTE, "10K", 0xFFE9A13B, BadgeFamily.WALK),
-            BadgeDefinition("long_walk", BadgeFamily.WALK, 10_000.0, "metre", Metric.LONGEST_WALK_METERS),
+            Badge("long_walk", "10K Run", "You ran 10 km in one go", BadgeIcon.ROUTE, "10K", 0xFFE9A13B, BadgeFamily.WALK),
+            BadgeDefinition("long_walk", BadgeFamily.WALK, 10_000.0, "meters", Metric.LONGEST_WALK_METERS),
         ),
         CatalogEntry(
-            Badge("walk_21_1km", "Yarı Maraton Yürüyüşü", "Tek seferde 21,1 km yürüdün", BadgeIcon.ROUTE, "21,1", 0xFF0E7C66, BadgeFamily.WALK),
-            BadgeDefinition("walk_21_1km", BadgeFamily.WALK, 21_100.0, "metre", Metric.LONGEST_WALK_METERS),
+            Badge("walk_21_1km", "Half Marathon Run", "You ran 21.1 km in one go", BadgeIcon.ROUTE, "21.1", 0xFF0E7C66, BadgeFamily.WALK),
+            BadgeDefinition("walk_21_1km", BadgeFamily.WALK, 21_100.0, "meters", Metric.LONGEST_WALK_METERS),
         ),
         CatalogEntry(
-            Badge("walk_42_2km", "Maraton Yürüyüşü", "Tek seferde 42,2 km yürüdün", BadgeIcon.ROUTE, "42,2", 0xFF7C3AED, BadgeFamily.WALK),
-            BadgeDefinition("walk_42_2km", BadgeFamily.WALK, 42_200.0, "metre", Metric.LONGEST_WALK_METERS),
+            Badge("walk_42_2km", "Marathon Run", "You ran 42.2 km in one go", BadgeIcon.ROUTE, "42.2", 0xFF7C3AED, BadgeFamily.WALK),
+            BadgeDefinition("walk_42_2km", BadgeFamily.WALK, 42_200.0, "meters", Metric.LONGEST_WALK_METERS),
         ),
         CatalogEntry(
-            Badge("walk_1h", "1 Saat Yürüyüş", "Tek seferde 1 saat hareket ettin", BadgeIcon.WALK, "1h", 0xFFE9A13B, BadgeFamily.WALK),
-            BadgeDefinition("walk_1h", BadgeFamily.WALK, 3_600.0, "saniye", Metric.LONGEST_WALK_SECONDS),
+            Badge("walk_1h", "1 Hour Run", "You moved for 1 hour in one go", BadgeIcon.WALK, "1h", 0xFFE9A13B, BadgeFamily.WALK),
+            BadgeDefinition("walk_1h", BadgeFamily.WALK, 3_600.0, "seconds", Metric.LONGEST_WALK_SECONDS),
         ),
         CatalogEntry(
-            Badge("walk_2h", "2 Saat Yürüyüş", "Tek seferde 2 saat hareket ettin", BadgeIcon.WALK, "2h", 0xFF2456C8, BadgeFamily.WALK),
-            BadgeDefinition("walk_2h", BadgeFamily.WALK, 7_200.0, "saniye", Metric.LONGEST_WALK_SECONDS),
+            Badge("walk_2h", "2 Hour Run", "You moved for 2 hours in one go", BadgeIcon.WALK, "2h", 0xFF2456C8, BadgeFamily.WALK),
+            BadgeDefinition("walk_2h", BadgeFamily.WALK, 7_200.0, "seconds", Metric.LONGEST_WALK_SECONDS),
         ),
         CatalogEntry(
-            Badge("breaks_10", "Mola Ustası", "10 mola noktası işaretlendi", BadgeIcon.BREAK, "10", 0xFF0E7C66, BadgeFamily.LIFESTYLE),
-            BadgeDefinition("breaks_10", BadgeFamily.LIFESTYLE, 10.0, "mola", Metric.BREAK_COUNT),
+            Badge("breaks_10", "Break Master", "10 break points were marked", BadgeIcon.BREAK, "10", 0xFF0E7C66, BadgeFamily.LIFESTYLE),
+            BadgeDefinition("breaks_10", BadgeFamily.LIFESTYLE, 10.0, "breaks", Metric.BREAK_COUNT),
         ),
         CatalogEntry(
-            Badge("photo_first", "Fotoğraflı Nokta", "İlk fotoğraflı marker'ın", BadgeIcon.CAMERA, "◎", 0xFF7C3AED, BadgeFamily.LIFESTYLE),
-            BadgeDefinition("photo_first", BadgeFamily.LIFESTYLE, 1.0, "nokta", Metric.PHOTO_MARKER_COUNT),
+            Badge("photo_first", "Photo Point", "Your first photo marker", BadgeIcon.CAMERA, "◎", 0xFF7C3AED, BadgeFamily.LIFESTYLE),
+            BadgeDefinition("photo_first", BadgeFamily.LIFESTYLE, 1.0, "markers", Metric.PHOTO_MARKER_COUNT),
         ),
         CatalogEntry(
-            Badge("night_owl", "Gece Yürüyüşçüsü", "Gece yarısı yürüyüşü yaptın", BadgeIcon.MOON, "☾", 0xFF2456C8, BadgeFamily.LIFESTYLE),
-            BadgeDefinition("night_owl", BadgeFamily.LIFESTYLE, 1.0, "yürüyüş", Metric.NIGHT_WALK_FLAG),
+            Badge("night_owl", "Night Runner", "You went for a run after midnight", BadgeIcon.MOON, "☾", 0xFF2456C8, BadgeFamily.LIFESTYLE),
+            BadgeDefinition("night_owl", BadgeFamily.LIFESTYLE, 1.0, "runs", Metric.NIGHT_WALK_FLAG),
         ),
     )
 

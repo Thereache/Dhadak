@@ -20,10 +20,10 @@ data class Insight(
  */
 object InsightsEngine {
 
-    private val numberFormat = NumberFormat.getInstance(Locale.forLanguageTag("tr-TR"))
+    private val numberFormat = NumberFormat.getInstance(Locale.ENGLISH)
 
     private val weekdayNames = listOf(
-        "pazartesi", "salı", "çarşamba", "perşembe", "cuma", "cumartesi", "pazar",
+        "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday",
     ) // index = DayOfWeek.value - 1
 
     fun build(
@@ -58,11 +58,11 @@ object InsightsEngine {
         if (chronic <= 0.0) return null
         val ratio = acute / chronic
         val body = when {
-            ratio < 0.8 -> "Bu hafta yükün düşük, bugün güzel bir tur için uygun zemin var."
-            ratio > 1.3 -> "Bu hafta yükün yüksek. Dinlenmek de ilerlemenin parçası; bugün sakin geçsin."
-            else -> "Yükün dengede: son hafta, 4 haftalık ortalamanla uyumlu gidiyor."
+            ratio < 0.8 -> "Your load is low this week, a good opening for a gentle run today."
+            ratio > 1.3 -> "Your load is high this week. Rest is part of progress too; take today easy."
+            else -> "Your load is balanced: the last week matches your 4 week average."
         }
-        return Insight("Yük durumu", body)
+        return Insight("Load status", body)
     }
 
     /** Last 28 days vs previous 28 days, neutral band ±5%. */
@@ -77,13 +77,13 @@ object InsightsEngine {
         val lastAvg = last28 / 28
         val body = when {
             deltaPercent > 5 ->
-                "Son 28 günde gün başına ${numberFormat.format(lastAvg)} adım, önceki 28 güne göre %$deltaPercent yukarıdasın."
+                "Over the last 28 days you averaged ${numberFormat.format(lastAvg)} steps a day, up $deltaPercent% from the previous 28 days."
             deltaPercent < -5 ->
-                "Son 28 günde gün başına ${numberFormat.format(lastAvg)} adım, önceki dönemden %${-deltaPercent} düşük. Küçük bir tur farkı kapatır."
+                "Over the last 28 days you averaged ${numberFormat.format(lastAvg)} steps a day, down ${-deltaPercent}% from the previous period. A short run would close the gap."
             else ->
-                "Son 28 günde gün başına ${numberFormat.format(lastAvg)} adım, tempolu sayılmaz ama istikrarlısın."
+                "Over the last 28 days you averaged ${numberFormat.format(lastAvg)} steps a day, steady rather than fast."
         }
-        return Insight("Eğilim", body)
+        return Insight("Trend", body)
     }
 
     /** Best weekday + weekend dip over the last 90 days. */
@@ -107,22 +107,22 @@ object InsightsEngine {
 
         val body = StringBuilder()
         body.append(
-            "En hareketli günün ${weekdayNames[bestWeekday.key]} " +
-                "(ort. ${numberFormat.format(bestAvg)} adım).",
+            "Your most active day is ${weekdayNames[bestWeekday.key]} " +
+                "(avg. ${numberFormat.format(bestAvg)} steps).",
         )
         if (weekdayAvg != null && weekendAvg != null && weekdayAvg > 0.0) {
             val diffPercent = ((weekendAvg - weekdayAvg) * 100 / weekdayAvg).toInt()
             if (diffPercent <= -10) {
                 body.append(
-                    " Hafta sonları hafta içine göre %${-diffPercent} düşük gidiyor.",
+                    " Weekends run ${-diffPercent}% lower than weekdays.",
                 )
             } else if (diffPercent >= 10) {
                 body.append(
-                    " Hafta sonların hafta içinden %$diffPercent hareketli, hafta sonu insanısın.",
+                    " Weekends are $diffPercent% more active than weekdays, you are a weekend person.",
                 )
             }
         }
-        return Insight("Haftanın ritmi", body.toString())
+        return Insight("Rhythm of the week", body.toString())
     }
 
     /** Pace trend from recorded walks (needs >=4 comparable walks). */
@@ -146,13 +146,13 @@ object InsightsEngine {
         val deltaPercent = ((firstPace - secondPace) / firstPace * 100).toInt()
         val body = when {
             deltaPercent >= 3 ->
-                "Tempon hızlanıyor: ilk yarıda ${formatPace(firstPace)}/km, son yürüyüşlerde ${formatPace(secondPace)}/km."
+                "Your pace is picking up: ${formatPace(firstPace)}/km in the first half, ${formatPace(secondPace)}/km in recent runs."
             deltaPercent <= -3 ->
-                "Tempon biraz yavaşladı (${formatPace(firstPace)}/km → ${formatPace(secondPace)}/km). Acele etme, ritim geri gelir."
+                "Your pace eased a little (${formatPace(firstPace)}/km → ${formatPace(secondPace)}/km). No rush, rhythm comes back."
             else ->
-                "Tempon istikrarlı: ${formatPace(secondPace)}/km civarındasın."
+                "Your pace is steady: around ${formatPace(secondPace)}/km."
         }
-        return Insight("Tempo", body)
+        return Insight("Pace", body)
     }
 
     private fun formatPace(secondsPerKm: Double): String {

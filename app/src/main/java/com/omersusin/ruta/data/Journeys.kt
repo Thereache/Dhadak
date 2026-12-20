@@ -1,9 +1,11 @@
 package com.omersusin.ruta.data
 
+import java.text.Normalizer
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
+import java.util.Locale
 
 /**
  * Virtual journeys and the monthly challenge: pure functions over
@@ -85,50 +87,50 @@ object Journeys {
     val catalog: List<JourneyDefinition> = listOf(
         JourneyDefinition(
             id = "sehir_turu",
-            title = "Şehir turu",
-            description = "Mahallede kısa bir tur. Parkın etrafında sakin bir tempo, acele yok.",
+            title = "City loop",
+            description = "A short loop around the neighborhood. An easy pace around the park, no rush.",
             totalKm = 10.0,
             milestones = listOf(
-                Milestone("Park köşesi", 2.5, "Parkın etrafında bir tur, kısa mola için güzel mesafe."),
-                Milestone("Yarım tur", 5.0, "Tam yarıdayken şehir geride kalır, öndeki sokaklar seni bekler."),
-                Milestone("Son köşe", 7.5, "Son köşeyi dönünce tur neredeyse bitti sayılır."),
-                Milestone("Şehir turu tamam", 10.0, "Mahalle turu tamam. Ev yaklaştı gibi hissedilebilir."),
+                Milestone("Park corner", 2.5, "One loop around the park, a nice distance for a short break."),
+                Milestone("Halfway", 5.0, "Right at halfway, the city falls behind and the streets ahead wait for you."),
+                Milestone("Last corner", 7.5, "Once you turn the last corner, the loop is almost done."),
+                Milestone("City loop complete", 10.0, "Neighborhood loop done. Home may feel close now."),
             ),
         ),
         JourneyDefinition(
             id = "maraton_yolu",
-            title = "Maraton yolu",
-            description = "Maraton mesafesini kendi ritminle yürü. Molalar bu yolun parçası.",
+            title = "Marathon route",
+            description = "Cover the marathon distance at your own pace. Breaks are part of this road.",
             totalKm = 42.2,
             milestones = listOf(
-                Milestone("İlk 10 km", 10.0, "İlk 10 kilometre cebinde. Bacaklar ritme alıştı bile."),
-                Milestone("Yarı maraton", 21.1, "Yarı maraton mesafesi yüründü. Yolun yarısı arkanda."),
-                Milestone("30 km durağı", 30.0, "30 kilometrede duvar denilen şey başlar; adımlar küçülür, tempo sakinler."),
-                Milestone("Maraton yolu tamam", 42.2, "42,2 kilometre tamam. Efsane maraton mesafesi, kendi ritminle."),
+                Milestone("First 10 km", 10.0, "The first 10 kilometers are in the bag. Your legs are already finding the rhythm."),
+                Milestone("Half marathon", 21.1, "Half marathon distance covered. Half the road is behind you."),
+                Milestone("30 km stop", 30.0, "At 30 kilometers the wall begins; steps get smaller, pace settles."),
+                Milestone("Marathon route complete", 42.2, "42.2 kilometers done. The legendary marathon distance, at your own pace."),
             ),
         ),
         JourneyDefinition(
             id = "kapadokya_yolu",
-            title = "Kapadokya yolu",
-            description = "Vadiler arasında uzun ve sakin bir yol. Küçük yürüyüşler de bu yola sayılır.",
+            title = "Cappadocia route",
+            description = "A long, calm road between valleys. Short runs count toward this road too.",
             totalKm = 100.0,
             milestones = listOf(
-                Milestone("Peri bacaları", 25.0, "Peri bacaları UNESCO mirası; vadiler milyonlarca yılda oyuldu."),
-                Milestone("Yarım yol", 50.0, "Yarım yol 50 kilometre. Kapadokya balonları gün doğumunda kalkar."),
-                Milestone("Gün batımı durağı", 75.0, "Gün batımı durağı. Vadilerde ışık turuncuya döner."),
-                Milestone("Kapadokya tamam", 100.0, "100 kilometre tamam. Göreme tadında bir bitiş."),
+                Milestone("Fairy chimneys", 25.0, "Fairy chimneys are a UNESCO site; the valleys were carved over millions of years."),
+                Milestone("Halfway", 50.0, "Halfway is 50 kilometers. Cappadocia balloons rise at sunrise."),
+                Milestone("Sunset stop", 75.0, "Sunset stop. Light turns orange in the valleys."),
+                Milestone("Cappadocia complete", 100.0, "100 kilometers done. A finish worthy of Goreme."),
             ),
         ),
         JourneyDefinition(
             id = "turkiye_turu",
-            title = "Türkiye turu",
-            description = "Ülkeyi adım adım dolaşmak gibi uzun bir hayal. Bugünkü küçük tur da başlangıç sayılır.",
+            title = "Turkey tour",
+            description = "A long dream of crossing the country step by step. Today's short run counts as a start too.",
             totalKm = 1000.0,
             milestones = listOf(
-                Milestone("İlk çeyrek", 250.0, "250 kilometre. Birkaç günlük yol mesafesi yüründü."),
-                Milestone("Yarım tur", 500.0, "500 kilometre. İstanbul ile Ankara arası yürüme mesafesinin yarısı."),
-                Milestone("Son çeyrek", 750.0, "750 kilometre. Kalan çeyrek, yolun başı kadar."),
-                Milestone("Türkiye turu tamam", 1000.0, "1000 kilometre tamam. Ülke enine yürünen mesafe cebinde."),
+                Milestone("First quarter", 250.0, "250 kilometers. Several days of road distance covered."),
+                Milestone("Halfway", 500.0, "500 kilometers. Half the walking distance between Istanbul and Ankara."),
+                Milestone("Last quarter", 750.0, "750 kilometers. The last quarter is as long as the start of the road."),
+                Milestone("Turkey tour complete", 1000.0, "1000 kilometers done. The whole country walked end to end is in the bag."),
             ),
         ),
     )
@@ -187,19 +189,19 @@ object Journeys {
         require(totalKm.isFinite() && totalKm > 0.0) {
             "Custom journey totalKm must be positive."
         }
-        val title = name.trim().ifBlank { "Özel yolculuk" }
+        val title = name.trim().ifBlank { "Custom journey" }
         val resolvedId = id?.trim()?.takeIf { it.isNotBlank() }
-            ?: ("custom_" + slugify(title).ifBlank { "yolculuk" })
+            ?: ("custom_" + slugify(title).ifBlank { "journey" })
         return JourneyDefinition(
             id = resolvedId,
             title = title,
-            description = "Kendi belirlediğin özel yol.",
+            description = "Your own custom route.",
             totalKm = totalKm,
             milestones = listOf(
-                Milestone("İlk çeyrek", totalKm * 0.25),
-                Milestone("Yarım yol", totalKm * 0.50),
-                Milestone("Son çeyrek", totalKm * 0.75),
-                Milestone("Varış", totalKm),
+                Milestone("First quarter", totalKm * 0.25),
+                Milestone("Halfway", totalKm * 0.50),
+                Milestone("Last quarter", totalKm * 0.75),
+                Milestone("Finish", totalKm),
             ),
         )
     }
@@ -244,20 +246,19 @@ object Journeys {
     }
 
     private fun slugify(value: String): String {
-        val mapped = value.lowercase().map { char ->
-            when (char) {
-                'ç' -> 'c'
-                'ğ' -> 'g'
-                'ı' -> 'i'
-                'ö' -> 'o'
-                'ş' -> 's'
-                'ü' -> 'u'
-                'â' -> 'a'
-                'î' -> 'i'
-                'û' -> 'u'
-                else -> char
+        val decomposed = Normalizer.normalize(
+            value.lowercase(Locale.ROOT),
+            Normalizer.Form.NFKD,
+        )
+        val mapped = buildString {
+            decomposed.forEach { char ->
+                when {
+                    Character.getType(char) == Character.NON_SPACING_MARK.toInt() -> Unit
+                    char == '\u0131' -> append('i')
+                    else -> append(char)
+                }
             }
-        }.joinToString(separator = "")
+        }
         return mapped.replace(Regex("[^a-z0-9]+"), "_").trim('_')
     }
 }

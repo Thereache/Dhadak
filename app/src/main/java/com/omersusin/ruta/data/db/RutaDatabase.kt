@@ -89,7 +89,7 @@ abstract class RutaDatabase : RoomDatabase() {
             }
         }
 
-        /** v4 -> v5: manual day-step corrections are flagged so UI can say "düzeltilmiş". */
+        /** v4 -> v5: manual day-step corrections are flagged so UI can say "corrected". */
         val MIGRATION_4_5 = object : Migration(4, 5) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE `daily_steps` ADD COLUMN `manuallyCorrected` INTEGER NOT NULL DEFAULT 0")

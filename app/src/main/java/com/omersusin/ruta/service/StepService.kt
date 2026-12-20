@@ -321,7 +321,7 @@ class StepService : Service(), SensorEventListener {
             ACTION_PAUSE_WORKOUT -> pauseWorkoutRecording()
             ACTION_RESUME_WORKOUT -> resumeWorkoutRecording()
             ACTION_STOP_WORKOUT -> {
-                // Notification "Bitir" lands here too: persist the finish
+                // Notification "Finish" lands here too: persist the finish
                 // (unless the UI already finished it) before resetting.
                 val finishingId = recordingWorkoutId
                 if (finishingId != null) {

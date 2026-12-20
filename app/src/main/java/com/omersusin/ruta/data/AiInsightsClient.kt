@@ -44,14 +44,14 @@ object AiInsightsClient {
             displayName = "Groq",
             baseUrl = "https://api.groq.com/openai/v1",
             defaultModel = "llama-3.3-70b-versatile",
-            retentionNote = "Groq isteği varsayılan olarak saklamaz; güvenilirlik için 30 güne kadar geçici kaydedebilir.",
+            retentionNote = "Groq does not retain requests by default; it may temporarily store them for up to 30 days for reliability.",
         ),
         Provider(
             id = "openrouter",
             displayName = "OpenRouter",
             baseUrl = "https://openrouter.ai/api/v1",
             defaultModel = "meta-llama/llama-3.3-70b-instruct",
-            retentionNote = "OpenRouter varsayılan olarak kaydetmez; model sağlayıcısına göre değişir, ZDR seçeneğini kendi hesabından açabilirsin.",
+            retentionNote = "OpenRouter does not retain data by default; it varies by model provider, and you can enable ZDR in your own account.",
         ),
         Provider(
             id = "gemini",
@@ -62,7 +62,7 @@ object AiInsightsClient {
             // the live models list. Model names churn; the field stays
             // editable and the dropdown strips the models/ prefix.
             defaultModel = "gemini-flash-latest",
-            retentionNote = "Gemini ücretsiz katmanı içeriği ürün iyileştirmede kullanabilir; ücretli katman kullanmaz.",
+            retentionNote = "Gemini's free tier may use content for product improvement; the paid tier does not.",
         ),
     )
 
@@ -139,8 +139,8 @@ object AiInsightsClient {
 
     /**
      * Grounding check: every sizeable number in the reply must exist in
-     * the payload (after stripping tr-TR thousand separators). Numbers
-     * like years inside dates are in the payload too, so they pass.
+     * the payload (after normalizing thousand separators and decimals).
+     * Numbers like years inside dates are in the payload too, so they pass.
      * Returns false on any invented figure >= 100.
      */
     fun numbersGrounded(reply: String, payloadJson: String): Boolean {
@@ -198,9 +198,9 @@ object AiInsightsClient {
             })?.bufferedReader()?.use { it.readText() } ?: ""
             if (status !in 200..299) {
                 val friendly = when (status) {
-                    401, 403 -> "Anahtar geçersiz görünüyor"
-                    404 -> "Bu sağlayıcıda model listesi yok"
-                    else -> "Model listesi alınamadı (HTTP $status)"
+                    401, 403 -> "Key looks invalid"
+                    404 -> "This provider has no model list"
+                    else -> "Could not fetch model list (HTTP $status)"
                 }
                 throw AiException(status, friendly)
             }
@@ -262,14 +262,14 @@ object AiInsightsClient {
             setRequestProperty("Authorization", "Bearer $apiKey")
             setRequestProperty("Content-Type", "application/json")
         }
-        val systemPrompt = "Sen bir yürüyüş uygulamasının istatistik yorumcususun. " +
-            "Yalnızca sana verilen JSON'daki sayıları kullan; sayı, tarih veya sebep uydurma. " +
-            "Veri yetersizse bunu söyle. Tıbbi tavsiye verme. " +
-            "Türkçe, en fazla 4 cümle, düz metin yaz."
+        val systemPrompt = "You are a statistics commentator for a running app. " +
+            "Use only the numbers in the JSON provided; do not invent numbers, dates, or causes. " +
+            "If the data is insufficient, say so. Do not give medical advice. " +
+            "Write in English, at most 4 sentences, plain text."
         val userPrompt = if (payloadJson == "{}") {
-            "Bağlantı testi: sadece \"ok\" yaz."
+            "Connection test: reply with just \"ok\"."
         } else {
-            "Şu veriyi yorumla:\n$payloadJson"
+            "Interpret this data:\n$payloadJson"
         }
         val body = JSONObject()
             .put("model", model)
@@ -292,10 +292,10 @@ object AiInsightsClient {
         })?.bufferedReader()?.use { it.readText() } ?: ""
         if (status !in 200..299) {
             val friendly = when (status) {
-                401, 403 -> "Anahtar geçersiz görünüyor"
-                400 -> "Model bulunamadı veya desteklenmiyor; Ayarlar'dan model adını kontrol et"
-                429 -> "Kota doldu; biraz bekleyip tekrar dene"
-                else -> "Sağlayıcı hatası (HTTP $status)"
+                401, 403 -> "Key looks invalid"
+                400 -> "Model not found or not supported; check the model name in Settings"
+                429 -> "Quota reached; wait a bit and try again"
+                else -> "Provider error (HTTP $status)"
             }
             throw AiException(status, friendly)
         }
@@ -313,7 +313,7 @@ object AiInsightsClient {
             ?: choice?.optJSONObject("message")?.optString("reasoning_content")?.trim()
                 ?.ifBlank { null }
         if (content.isNullOrBlank()) {
-            throw AiException(status, "Sağlayıcı beklenmeyen yanıt verdi; Ayarlar'dan güncel bir model adı seçip tekrar dene")
+            throw AiException(status, "Provider returned an unexpected response; pick a current model name in Settings and try again")
         }
         return content
     }

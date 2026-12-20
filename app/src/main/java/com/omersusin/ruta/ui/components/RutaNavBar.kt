@@ -57,7 +57,7 @@ private fun RutaDestination.iconKey(): RutaIconKey = when (this) {
 /**
  * v5 bottom nav: 72dp paper bar with a hairline top, three equal cells and
  * a 60x32 ink pill behind the active icon. Labels stay visible and stop
- * growing at 13sp so three Turkish labels fit at font scale 2.
+ * growing at 13sp so three labels fit at font scale 2.
  */
 @Composable
 fun RutaNavBar(

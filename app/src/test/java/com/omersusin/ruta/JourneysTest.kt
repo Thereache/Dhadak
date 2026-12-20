@@ -36,7 +36,7 @@ class JourneysTest {
             Journeys.catalog.map { it.id },
         )
         assertEquals(
-            listOf("Şehir turu", "Maraton yolu", "Kapadokya yolu", "Türkiye turu"),
+            listOf("City loop", "Marathon route", "Cappadocia route", "Turkey tour"),
             Journeys.catalog.map { it.title },
         )
         assertEquals(listOf(10.0, 42.2, 100.0, 1000.0), Journeys.catalog.map { it.totalKm })
@@ -58,13 +58,13 @@ class JourneysTest {
             assertEquals(definition.id, kms.distinct().size, kms.size)
         }
         val halfMarathon = journey("maraton_yolu").milestones.first { it.km == 21.1 }
-        assertEquals("Yarı maraton", halfMarathon.name)
+        assertEquals("Half marathon", halfMarathon.name)
     }
 
     @Test
     fun journeyByIdFindsCatalogAndMissesUnknown() {
-        assertEquals("Maraton yolu", Journeys.journeyById("maraton_yolu")?.title)
-        assertNull(Journeys.journeyById("yok_boyle_bir_yol"))
+        assertEquals("Marathon route", Journeys.journeyById("maraton_yolu")?.title)
+        assertNull(Journeys.journeyById("no_such_route"))
     }
 
     @Test
@@ -75,7 +75,7 @@ class JourneysTest {
         assertEquals(0.0, progress.fraction, 0.0001)
         assertEquals(0, progress.reachedMilestoneCount)
         assertNull(progress.lastReachedMilestone)
-        assertEquals("Park köşesi", progress.nextMilestone?.name)
+        assertEquals("Park corner", progress.nextMilestone?.name)
         assertEquals(2.5, progress.nextMilestoneKmRemaining ?: -1.0, 0.0001)
         assertEquals(10.0, progress.remainingKm, 0.0001)
         assertFalse(progress.completed)
@@ -103,7 +103,7 @@ class JourneysTest {
         assertEquals(21.1, progress.coveredKm, 0.0001)
         assertEquals(0.5, progress.fraction, 0.0001)
         assertEquals(2, progress.reachedMilestoneCount)
-        assertEquals("Yarı maraton", progress.lastReachedMilestone?.name)
+        assertEquals("Half marathon", progress.lastReachedMilestone?.name)
         assertEquals(30.0, progress.nextMilestone?.km ?: -1.0, 0.0001)
         assertEquals(8.9, progress.nextMilestoneKmRemaining ?: -1.0, 0.0001)
         assertEquals(21.1, progress.remainingKm, 0.0001)
@@ -116,14 +116,14 @@ class JourneysTest {
 
         val beforeHalf = Journeys.progress(definition, cumulativeMeters = 4_900.0)
         assertEquals(1, beforeHalf.reachedMilestoneCount)
-        assertEquals("Park köşesi", beforeHalf.lastReachedMilestone?.name)
-        assertEquals("Yarım tur", beforeHalf.nextMilestone?.name)
+        assertEquals("Park corner", beforeHalf.lastReachedMilestone?.name)
+        assertEquals("Halfway", beforeHalf.nextMilestone?.name)
         assertEquals(0.1, beforeHalf.nextMilestoneKmRemaining ?: -1.0, 0.0001)
 
         val atHalf = Journeys.progress(definition, cumulativeMeters = 5_000.0)
         assertEquals(2, atHalf.reachedMilestoneCount)
-        assertEquals("Yarım tur", atHalf.lastReachedMilestone?.name)
-        assertEquals("Son köşe", atHalf.nextMilestone?.name)
+        assertEquals("Halfway", atHalf.lastReachedMilestone?.name)
+        assertEquals("Last corner", atHalf.nextMilestone?.name)
     }
 
     @Test
@@ -134,7 +134,7 @@ class JourneysTest {
         assertEquals(10.0, progress.coveredKm, 0.0001)
         assertEquals(1.0, progress.fraction, 0.0001)
         assertEquals(definition.milestones.size, progress.reachedMilestoneCount)
-        assertEquals("Şehir turu tamam", progress.lastReachedMilestone?.name)
+        assertEquals("City loop complete", progress.lastReachedMilestone?.name)
         assertNull(progress.nextMilestone)
         assertNull(progress.nextMilestoneKmRemaining)
         assertEquals(0.0, progress.remainingKm, 0.0001)
@@ -167,7 +167,7 @@ class JourneysTest {
 
     @Test
     fun stepsEstimateProgressUsesStride() {
-        // 10.000 steps at 0.75 m is 7.5 km on the 10 km city tour.
+        // 10,000 steps at 0.75 m is 7.5 km on the 10 km city loop.
         val progress = Journeys.progressForSteps(
             journey = journey("sehir_turu"),
             totalSteps = 10_000L,
@@ -176,7 +176,7 @@ class JourneysTest {
         assertEquals(7.5, progress.coveredKm, 0.0001)
         assertEquals(0.75, progress.fraction, 0.0001)
         assertEquals(3, progress.reachedMilestoneCount)
-        assertEquals("Son köşe", progress.lastReachedMilestone?.name)
+        assertEquals("Last corner", progress.lastReachedMilestone?.name)
         assertEquals(2.5, progress.nextMilestoneKmRemaining ?: -1.0, 0.0001)
     }
 
@@ -195,45 +195,45 @@ class JourneysTest {
 
     @Test
     fun customJourneyBuildsQuarterMilestones() {
-        val custom = Journeys.createCustomJourney(name = "  Sabah turu ", totalKm = 40.0)
-        assertEquals("Sabah turu", custom.title)
-        assertEquals("custom_sabah_turu", custom.id)
+        val custom = Journeys.createCustomJourney(name = "  Morning loop ", totalKm = 40.0)
+        assertEquals("Morning loop", custom.title)
+        assertEquals("custom_morning_loop", custom.id)
         assertEquals(40.0, custom.totalKm, 0.0001)
         assertEquals(
             listOf(10.0, 20.0, 30.0, 40.0),
             custom.milestones.map { it.km },
         )
         assertEquals(
-            listOf("İlk çeyrek", "Yarım yol", "Son çeyrek", "Varış"),
+            listOf("First quarter", "Halfway", "Last quarter", "Finish"),
             custom.milestones.map { it.name },
         )
 
         val progress = Journeys.progressFromKm(custom, cumulativeKm = 20.0)
         assertEquals(0.5, progress.fraction, 0.0001)
-        assertEquals("Yarım yol", progress.lastReachedMilestone?.name)
+        assertEquals("Halfway", progress.lastReachedMilestone?.name)
     }
 
     @Test
     fun customJourneyBlankNameFallsBack() {
         val custom = Journeys.createCustomJourney(name = "   ", totalKm = 20.0)
-        assertEquals("Özel yolculuk", custom.title)
-        assertEquals("custom_ozel_yolculuk", custom.id)
+        assertEquals("Custom journey", custom.title)
+        assertEquals("custom_custom_journey", custom.id)
         assertNotNull(custom.id)
     }
 
     @Test
     fun customJourneyRejectsInvalidTotal() {
         assertThrows(IllegalArgumentException::class.java) {
-            Journeys.createCustomJourney(name = "Tur", totalKm = 0.0)
+            Journeys.createCustomJourney(name = "Loop", totalKm = 0.0)
         }
         assertThrows(IllegalArgumentException::class.java) {
-            Journeys.createCustomJourney(name = "Tur", totalKm = -5.0)
+            Journeys.createCustomJourney(name = "Loop", totalKm = -5.0)
         }
         assertThrows(IllegalArgumentException::class.java) {
-            Journeys.createCustomJourney(name = "Tur", totalKm = Double.NaN)
+            Journeys.createCustomJourney(name = "Loop", totalKm = Double.NaN)
         }
         assertThrows(IllegalArgumentException::class.java) {
-            Journeys.createCustomJourney(name = "Tur", totalKm = Double.POSITIVE_INFINITY)
+            Journeys.createCustomJourney(name = "Loop", totalKm = Double.POSITIVE_INFINITY)
         }
     }
 
@@ -241,23 +241,23 @@ class JourneysTest {
     fun journeyDefinitionRejectsUnorderedMilestones() {
         assertThrows(IllegalArgumentException::class.java) {
             Journeys.JourneyDefinition(
-                id = "bozuk_tur",
-                title = "Bozuk tur",
-                description = "Sırasız kilometreler kabul edilmez.",
+                id = "broken_route",
+                title = "Broken route",
+                description = "Unordered kilometers are rejected.",
                 totalKm = 10.0,
                 milestones = listOf(
-                    Journeys.Milestone("Önce 5 km", 5.0),
-                    Journeys.Milestone("Sonra 2 km", 2.0),
+                    Journeys.Milestone("First 5 km", 5.0),
+                    Journeys.Milestone("Then 2 km", 2.0),
                 ),
             )
         }
         assertThrows(IllegalArgumentException::class.java) {
             Journeys.JourneyDefinition(
-                id = "tasma_tur",
-                title = "Taşan tur",
-                description = "Varış toplamı geçemez.",
+                id = "overflow_route",
+                title = "Overflow route",
+                description = "The finish cannot exceed the total.",
                 totalKm = 10.0,
-                milestones = listOf(Journeys.Milestone("Uzak durak", 11.0)),
+                milestones = listOf(Journeys.Milestone("Far stop", 11.0)),
             )
         }
     }
@@ -369,7 +369,7 @@ class JourneysTest {
             LocalDate.of(2026, 12, 31).toEpochDay() to 10_000L,
             LocalDate.of(2027, 1, 1).toEpochDay() to 50_000L,
         )
-        // 20.000 steps at 0.75 m is 15 km in December 2026.
+        // 20,000 steps at 0.75 m is 15 km in December 2026.
         assertEquals(
             15.0,
             MonthlyChallenge.monthStepsDistanceKm(stepsByDay, december2026, 0.75f),

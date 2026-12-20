@@ -900,7 +900,7 @@ private fun RutaRoot(
                 val json = RutaExporter.backupJson(days, backups, System.currentTimeMillis())
                 val dir = java.io.File(context.cacheDir, "shared/exports").apply { mkdirs() }
                 val stamp = java.time.LocalDate.now().toString()
-                java.io.File(dir, "ruta-yedek-$stamp.json").apply { writeText(json) }
+                java.io.File(dir, "ruta-backup-$stamp.json").apply { writeText(json) }
             }
             dataStatusText = resources.getString(R.string.backup_ready, file.name)
             shareExportFile(file, "application/json", resources.getString(R.string.backup_share))
@@ -913,7 +913,7 @@ private fun RutaRoot(
                 val csv = RutaExporter.dailyStepsCsv(stepRepository.getAllDaysOnce())
                 val dir = java.io.File(context.cacheDir, "shared/exports").apply { mkdirs() }
                 val stamp = java.time.LocalDate.now().toString()
-                java.io.File(dir, "ruta-adimlar-$stamp.csv").apply { writeText(csv) }
+                java.io.File(dir, "ruta-steps-$stamp.csv").apply { writeText(csv) }
             }
             dataStatusText = resources.getString(R.string.csv_ready, file.name)
             shareExportFile(file, "text/csv", resources.getString(R.string.csv_share))
@@ -932,7 +932,7 @@ private fun RutaRoot(
                 val kml = RutaExporter.workoutKml(workout, points)
                 val dir = java.io.File(context.cacheDir, "shared/exports").apply { mkdirs() }
                 val stamp = java.time.LocalDate.now().toString()
-                java.io.File(dir, "ruta-yuruyus-$stamp.kml").apply { writeText(kml) }
+                java.io.File(dir, "ruta-run-$stamp.kml").apply { writeText(kml) }
             }
             shareExportFile(file, "application/vnd.google-earth.kml+xml", resources.getString(R.string.kml_share))
         }
@@ -950,7 +950,7 @@ private fun RutaRoot(
                 val gpx = RutaExporter.workoutGpx(workout, points)
                 val dir = java.io.File(context.cacheDir, "shared/exports").apply { mkdirs() }
                 val stamp = java.time.LocalDate.now().toString()
-                java.io.File(dir, "ruta-yuruyus-$stamp.gpx").apply { writeText(gpx) }
+                java.io.File(dir, "ruta-run-$stamp.gpx").apply { writeText(gpx) }
             }
             shareExportFile(file, "application/gpx+xml", resources.getString(R.string.gpx_share))
         }
@@ -1792,7 +1792,7 @@ private fun RutaRoot(
                         )
                     } catch (ignored: Exception) {
                         // No settings surface on this ROM; Diagnostics row
-                        // keeps showing Kapalı honestly.
+                        // keeps showing Off honestly.
                     }
                 }
             },

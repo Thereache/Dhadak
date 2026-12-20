@@ -99,7 +99,7 @@ fun rutaDataStyle(size: Float = 18f): androidx.compose.ui.text.TextStyle {
     )
 }
 
-/** Uppercase mono label with the device locale, so Turkish i becomes İ. */
+/** Uppercase mono label with the device locale. */
 @Composable
 fun RutaLabel(
     text: String,
@@ -231,7 +231,7 @@ fun RutaGoalRuler(
     }
 }
 
-/** Caption row under the ruler: "1.588 adım kaldı" left, "%84" right. */
+/** Caption row under the ruler: "1,588 steps left" left, "84%" right. */
 @Composable
 fun RutaGoalCaption(
     remainingText: String,
@@ -911,7 +911,7 @@ fun RutaMapGlassPill(
     }
 }
 
-/** Rotated "KAYDEDİLDİ 14:50" stamp on the finish map. */
+/** Rotated "SAVED 14:50" stamp on the finish map. */
 @Composable
 fun RutaStamp(
     text: String,

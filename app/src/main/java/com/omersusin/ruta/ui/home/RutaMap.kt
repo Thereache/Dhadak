@@ -78,7 +78,7 @@ private const val BREAK_LAYER = "ruta-breaks-layer"
 private const val MARKER_SOURCE = "ruta-markers"
 private const val MARKER_LAYER = "ruta-markers-layer"
 
-// Fallback camera until the first GPS fix (roughly Türkiye center, zoomed out).
+// Fallback camera until the first GPS fix (roughly Turkey center, zoomed out).
 private val FALLBACK_CENTER = LatLng(39.0, 35.0)
 
 /**

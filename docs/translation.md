@@ -1,9 +1,8 @@
 # Translation guide
 
-English is the source language and the only language Ruta ships today
-(Turkish was removed when the app became run only). The app follows the
-system language; on Android 13 and newer the system per-app language picker
-is enabled by `res/xml/locales_config.xml`.
+English is the source language and the only language Ruta ships. The app
+follows the system language; on Android 13 and newer the system per-app
+language picker is enabled by `res/xml/locales_config.xml`.
 
 ## Files
 
@@ -48,10 +47,10 @@ the file mask and the placeholders.
   label that happens to share a word gets its own key.
 - Positional placeholders only: `%1$s`, `%2$d`. Never `%s` twice in a
   translatable string.
-- Plurals use `<plurals>` with `one` and `other`. Turkish usually needs only
-  `other`, but English needs both.
-- Units, dates and numbers are localized at the call site with the current
-  locale. Do not bake `tr-TR` into a formatter.
+- Plurals use `<plurals>` with `one` and `other`, the categories English
+  needs.
+- Units, dates and numbers are localized at the call site. Do not hardcode a
+  non-English locale tag in a formatter.
 - `translatable="false"` is only for the brand and technical identifiers.
   Weblate will hide those keys.
 
@@ -69,11 +68,9 @@ the file mask and the placeholders.
 The gate runs as the first CI step, before Gradle, so a broken string cannot
 reach the APK.
 
-## Migration policy
+## English only policy
 
-The six v4 screens are being rebuilt now. Each rebuilt screen adds its strings
-to both files in the same commit and uses `stringResource` from the first
-line. Old screens that are about to be replaced are not translated twice.
-Shared surfaces (notifications, widgets, export, errors, achievements and
-journeys) move in their own pass before release. English is complete when the
-last old surface is gone, and the CI gate keeps it complete.
+`values/strings.xml` is the only string resource file. New resource strings
+go there directly; there is no second language file to update. Kotlin strings
+on non-resource surfaces (TTS, notifications, AI prompts and catalog copy)
+are written in English. The CI gate keeps the resource file complete.

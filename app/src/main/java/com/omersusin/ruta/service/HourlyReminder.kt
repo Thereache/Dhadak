@@ -90,7 +90,7 @@ class HourlyReminderReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 if (intent?.action == HourlyReminderScheduler.ACTION_MUTE_REMINDER) {
-                    // Notification "Sessiz" action (RE adoption pack): turning
+                    // Notification "Mute" action (RE adoption pack): turning
                     // the reminder off beats a settings hunt. The Settings
                     // switch reflects the same persisted flag.
                     val container = (context.applicationContext as RutaApp).container

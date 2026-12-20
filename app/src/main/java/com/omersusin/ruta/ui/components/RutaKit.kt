@@ -58,7 +58,7 @@ import com.omersusin.ruta.ui.theme.RutaType
 import com.omersusin.ruta.ui.theme.rememberReducedMotion
 
 /**
- * Button label: 18 bold at 1x, grows to 24 at most so the longest Turkish
+ * Button label: 18 bold at 1x, grows to 24 at most so the longest
  * action still fits on one line at font scale 2.
  */
 @Composable

@@ -135,7 +135,7 @@ fun DHomeContent(
     routePoints: List<LatLng> = emptyList(),
     breakPoints: List<LatLng> = emptyList(),
     markerPoints: List<LatLng> = emptyList(),
-    startPillText: String = "Yürüyüşe başla",
+    startPillText: String = "Start run",
     showCalibrationBanner: Boolean = false,
     onCalibrateClick: () -> Unit = {},
     onCalibrateDismiss: () -> Unit = {},
@@ -152,7 +152,7 @@ fun DHomeContent(
     onWalkModeSelected: (String) -> Unit = {},
 ) {
     val haptic = LocalHapticFeedback.current
-    val numberFormat = NumberFormat.getInstance(Locale.forLanguageTag("tr-TR"))
+    val numberFormat = NumberFormat.getInstance(Locale.ENGLISH)
     val fraction = StepProgress.fraction(stepsToday.toInt(), goalSteps)
     val animatedFraction by animateFloatAsState(
         targetValue = fraction,
@@ -162,11 +162,11 @@ fun DHomeContent(
     val remaining = (goalSteps - stepsToday).coerceAtLeast(0L)
     val estimatedMeters = DistanceUnits.estimatedMeters(stepsToday, strideMeters)
     val distanceText = if (useKm) {
-        "${String.format(Locale.forLanguageTag("tr-TR"), "%.1f", DistanceUnits.metersToKm(estimatedMeters))} km"
+        "${String.format(Locale.ENGLISH, "%.1f", DistanceUnits.metersToKm(estimatedMeters))} km"
     } else {
-        "${String.format(Locale.forLanguageTag("tr-TR"), "%.1f", DistanceUnits.metersToMiles(estimatedMeters))} mi"
+        "${String.format(Locale.ENGLISH, "%.1f", DistanceUnits.metersToMiles(estimatedMeters))} mi"
     }
-    val dateText = DateTimeFormatter.ofPattern("d MMMM EEEE", Locale.forLanguageTag("tr-TR"))
+    val dateText = DateTimeFormatter.ofPattern("d MMMM EEEE", Locale.ENGLISH)
         .format(LocalDate.now())
     var weatherC by remember { mutableStateOf<Int?>(null) }
     // Keyed on the rounded 2-decimal cell (about 1 km): refetch only when
@@ -266,14 +266,14 @@ fun DHomeContent(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Adım izni gerekli",
+                            text = "Step access needed",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
                             color = RutaInk,
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "Arka planda adım saymak için aktivite izni gerekiyor.",
+                            text = "Ruta needs activity access to count steps in the background.",
                             fontSize = 11.sp,
                             color = RutaMuted,
                         )
@@ -285,7 +285,7 @@ fun DHomeContent(
                         color = RutaInk,
                     ) {
                         Text(
-                            text = "İzin ver",
+                            text = "Allow",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = Color.White,
@@ -319,14 +319,14 @@ fun DHomeContent(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Adım boyunu kalibre edelim",
+                            text = "Calibrate your stride",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
                             color = RutaInk,
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "100 metre yürü; adım boyun otomatik saklansın.",
+                            text = "Walk 100 meters; your stride is saved automatically.",
                             fontSize = 11.sp,
                             color = RutaMuted,
                         )
@@ -339,7 +339,7 @@ fun DHomeContent(
                             color = RutaInk,
                         ) {
                             Text(
-                                text = "Başlat",
+                                text = "Start",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = Color.White,
@@ -347,7 +347,7 @@ fun DHomeContent(
                             )
                         }
                         Text(
-                            text = "Geç",
+                            text = "Skip",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = RutaCoral,
@@ -382,10 +382,10 @@ fun DHomeContent(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                     listOf(
-                        "walk" to "Yürüyüş",
-                        "dog" to "Köpek",
-                        "indoor" to "İç mekân",
-                        "wheelchair" to "Tekerlekli sandalye",
+                        "walk" to "Walk",
+                        "dog" to "Dog",
+                        "indoor" to "Indoor",
+                        "wheelchair" to "Wheelchair",
                     ).forEach { (mode, label) ->
                         val selected = mode == selectedWalkMode
                         Surface(
@@ -511,8 +511,8 @@ fun DHomeContent(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
-                            Eyebrow("Bugünkü adım")
-                            Eyebrow("Hedef ${numberFormat.format(goalSteps.toLong())}")
+                            Eyebrow("Steps today")
+                            Eyebrow("Goal ${numberFormat.format(goalSteps.toLong())}")
                         }
                         Spacer(modifier = Modifier.height(2.dp))
                         Row(
@@ -527,7 +527,7 @@ fun DHomeContent(
                             )
                             Spacer(modifier = Modifier.width(10.dp))
                             Text(
-                                text = "adım",
+                                text = "steps",
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = RutaMuted,
@@ -535,7 +535,7 @@ fun DHomeContent(
                             )
                             Spacer(modifier = Modifier.weight(1f))
                             Text(
-                                text = "${numberFormat.format(remaining)} kaldı",
+                                text = "${numberFormat.format(remaining)} left",
                                 fontSize = 19.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = RutaInk,
@@ -565,9 +565,9 @@ fun DHomeContent(
                         // Goal-crossing encouragement at quartiles (Stride-style
                         // microcopy, own wording): quiet below 25 percent.
                         val goalCheer = when {
-                            fraction >= 0.75f -> "Hedefe çok yakınsın. Bitirirsin."
-                            fraction >= 0.50f -> "Yarıyı geçtin. Tempo güzel, devam."
-                            fraction >= 0.25f -> "Isındın. Ritim buldun, devam et."
+                            fraction >= 0.75f -> "You are close to your goal. You will make it."
+                            fraction >= 0.50f -> "You are past halfway. Good pace, keep going."
+                            fraction >= 0.25f -> "You are warmed up. You found a rhythm, keep going."
                             else -> null
                         }
                         if (goalCheer != null) {
@@ -587,7 +587,7 @@ fun DHomeContent(
                                 fontWeight = FontWeight.SemiBold,
                                 color = RutaInk,
                             )
-                            Text(text = " tahminî mesafe", fontSize = 13.sp, color = RutaMuted)
+                            Text(text = " estimated distance", fontSize = 13.sp, color = RutaMuted)
                         }
                         if (sundayLetter != null) {
                             Spacer(modifier = Modifier.height(8.dp))
@@ -607,11 +607,11 @@ fun DHomeContent(
                                 Column {
                                     // External review caught this: on Monday the
                                     // letter is a weekend wrap-up, so labelling it
-                                    // "Pazar mektubu" reads as a date bug. The
+                                    // "Sunday letter" reads as a date bug. The
                                     // title follows the actual weekday.
                                     val isSunday = LocalDate.ofEpochDay(todayEpochDay)
                                         .dayOfWeek == java.time.DayOfWeek.SUNDAY
-                                    Eyebrow(if (isSunday) "Pazar mektubu" else "Haftanın özeti")
+                                    Eyebrow(if (isSunday) "Sunday letter" else "Week summary")
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(
                                         text = sundayLetter,
@@ -625,7 +625,7 @@ fun DHomeContent(
                         Spacer(modifier = Modifier.height(12.dp))
                         HorizontalDivider(color = RutaHairline)
                         Spacer(modifier = Modifier.height(10.dp))
-                        Eyebrow("Bu hafta")
+                        Eyebrow("This week")
                         Spacer(modifier = Modifier.height(8.dp))
                         WeekDots(
                             weekSteps = weekSteps,
@@ -654,8 +654,8 @@ private fun WeekDots(
     todayEpochDay: Long,
     goalSteps: Int,
 ) {
-    // Three-letter codes: single letters collided (two P days, two C days).
-    val letters = listOf("Pzt", "Sal", "Çar", "Per", "Cum", "Cmt", "Paz")
+    // Three-letter codes keep the weekday labels distinct.
+    val letters = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
     Row(modifier = Modifier.fillMaxWidth()) {
         letters.forEachIndexed { index, letter ->
             val epochDay = mondayEpochDay + index
@@ -711,12 +711,12 @@ private fun BottomNav(
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        NavItem(NavIconKind.HOME, "Bugün", active = true, onClick = {}, modifier = Modifier.weight(1f))
-        NavItem(NavIconKind.HISTORY, "Geçmiş", active = false, onClick = onHistoryClick, modifier = Modifier.weight(1f))
-        NavItem(NavIconKind.MAP, "Harita", active = false, onClick = onMapClick, modifier = Modifier.weight(1f))
+        NavItem(NavIconKind.HOME, "Today", active = true, onClick = {}, modifier = Modifier.weight(1f))
+        NavItem(NavIconKind.HISTORY, "History", active = false, onClick = onHistoryClick, modifier = Modifier.weight(1f))
+        NavItem(NavIconKind.MAP, "Map", active = false, onClick = onMapClick, modifier = Modifier.weight(1f))
         // Settings lives ONLY on the top-right sliders button (above);
         // this slot is Stats, so there is exactly one way into Settings.
-        NavItem(NavIconKind.STATS, "İstatistik", active = false, onClick = onStatsClick, modifier = Modifier.weight(1f))
+        NavItem(NavIconKind.STATS, "Stats", active = false, onClick = onStatsClick, modifier = Modifier.weight(1f))
     }
 }
 
@@ -750,7 +750,7 @@ private fun NavItem(
         Spacer(modifier = Modifier.height(4.dp))
         // Label size is capped against font scale: four destinations must
         // fit compact widths even at 2.0 scale, where a full 24sp
-        // "İstatistik" is wider than its quarter column. Body text
+        // "History" is wider than its quarter column. Body text
         // elsewhere scales fully; nav labels trade a little scaling
         // for never truncating (device finding DT-03 at font 2.0).
         val fontScale = LocalDensity.current.fontScale

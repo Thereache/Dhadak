@@ -7,7 +7,7 @@ import kotlin.math.roundToInt
  * body mass is the dominant term, pace and weather are modest multipliers,
  * ascent adds potential-energy cost.
  *
- * Honest limits (also surfaced in UI copy as "tahmin"): gross walking cost
+ * Honest limits (also surfaced in UI copy as "estimated"): gross walking cost
  * is roughly 1 kcal per kg per km at a comfortable pace; heat raises
  * cardiovascular strain and sweat rate but only modestly raises metabolic
  * cost (a few percent, capped here). Sweat loss is not the same as fat

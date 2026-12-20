@@ -32,16 +32,16 @@ private fun KitSample() {
             .background(RutaThemeTokens.extended.paper)
             .padding(24.dp),
     ) {
-        RutaButton(text = "Yürüyüşe başla", onClick = {})
+        RutaButton(text = "Start run", onClick = {})
         Spacer(Modifier.height(12.dp))
-        RutaButton(text = "Bitir, basılı tut", onClick = {}, variant = RutaButtonVariant.Ink)
+        RutaButton(text = "Finish, hold", onClick = {}, variant = RutaButtonVariant.Ink)
         Spacer(Modifier.height(12.dp))
-        RutaButton(text = "Vazgeç", onClick = {}, variant = RutaButtonVariant.Outline)
+        RutaButton(text = "Cancel", onClick = {}, variant = RutaButtonVariant.Outline)
         Spacer(Modifier.height(20.dp))
         Row {
-            RutaChip(text = "Bugün", onClick = {}, selected = true)
+            RutaChip(text = "Today", onClick = {}, selected = true)
             Spacer(Modifier.width(8.dp))
-            RutaChip(text = "Bu hafta", onClick = {})
+            RutaChip(text = "This week", onClick = {})
         }
         Spacer(Modifier.height(20.dp))
         RutaSegmented(
@@ -50,22 +50,22 @@ private fun KitSample() {
             onSelect = { mode = it },
             label = {
                 when (it) {
-                    PreviewMode.Walk -> "Yürüyüş"
-                    PreviewMode.Run -> "Koşu"
-                    PreviewMode.Wheelchair -> "Tekerlekli"
+                    PreviewMode.Walk -> "Walk"
+                    PreviewMode.Run -> "Run"
+                    PreviewMode.Wheelchair -> "Wheelchair"
                 }
             },
         )
         Spacer(Modifier.height(24.dp))
         Row {
-            RutaStat(label = "Adım", value = "5.680", modifier = Modifier.weight(1f))
-            RutaStat(label = "Süre", value = "48:12", modifier = Modifier.weight(1f))
-            RutaStat(label = "Tempo", value = "11′29″", unit = "dk/km", modifier = Modifier.weight(1f))
+            RutaStat(label = "Steps", value = "5,680", modifier = Modifier.weight(1f))
+            RutaStat(label = "Duration", value = "48:12", modifier = Modifier.weight(1f))
+            RutaStat(label = "Pace", value = "11′29″", unit = "min/km", modifier = Modifier.weight(1f))
         }
         Spacer(Modifier.height(24.dp))
-        RutaListRow(label = "Otomatik kayıt", trailing = { RutaSwitch(true, { _ -> }) })
-        RutaListRow(label = "Günlük hedef", value = "10.000", onClick = {})
-        RutaListRow(label = "Sessiz mod", trailing = { RutaSwitch(enabled, { enabled = it }) })
+        RutaListRow(label = "Auto record", trailing = { RutaSwitch(true, { _ -> }) })
+        RutaListRow(label = "Daily goal", value = "10,000", onClick = {})
+        RutaListRow(label = "Silent mode", trailing = { RutaSwitch(enabled, { enabled = it }) })
         Spacer(Modifier.height(20.dp))
         RutaTextSample()
     }
@@ -74,12 +74,12 @@ private fun KitSample() {
 @Composable
 private fun RutaTextSample() {
     androidx.compose.material3.Text(
-        text = "137.100",
+        text = "137,100",
         style = RutaType.dataLg,
         color = RutaThemeTokens.extended.ink,
     )
     androidx.compose.material3.Text(
-        text = "15 ARALIK SALI",
+        text = "TUESDAY, 15 DECEMBER",
         style = RutaType.label,
         color = RutaThemeTokens.extended.muted,
     )

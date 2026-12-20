@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -51,6 +52,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -59,6 +61,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.omersusin.ruta.R
 import com.omersusin.ruta.data.RutaSettings
+import com.omersusin.ruta.data.Shoe
+import com.omersusin.ruta.data.ShoeSummary
+import com.omersusin.ruta.data.ShoeUsage
+import com.omersusin.ruta.data.db.WorkoutEntity
 import com.omersusin.ruta.ui.components.RutaButton
 import com.omersusin.ruta.ui.components.RutaButtonVariant
 import com.omersusin.ruta.ui.components.RutaCard
@@ -92,6 +98,11 @@ fun SettingsContent(
     settings: RutaSettings,
     onBackClick: () -> Unit,
     onGoalChange: (Int) -> Unit,
+    onWeeklyGoalChange: (Float) -> Unit = {},
+    finishedWorkouts: List<WorkoutEntity> = emptyList(),
+    onAddShoe: (String, Double, Double) -> Unit = { _, _, _ -> },
+    onUpdateShoe: (Shoe) -> Unit = {},
+    onRemoveShoe: (String) -> Unit = {},
     onUseKmChange: (Boolean) -> Unit,
     onStrideChange: (Float) -> Unit,
     onTrackingChange: (Boolean) -> Unit,
@@ -157,9 +168,29 @@ fun SettingsContent(
     val dataSize = min(15f * fontScale, 22f) / fontScale
 
     var goalDialogOpen by remember { mutableStateOf(false) }
+    var weeklyGoalDialogOpen by remember { mutableStateOf(false) }
     var strideDialogOpen by remember { mutableStateOf(false) }
     var profileDialogOpen by remember { mutableStateOf(false) }
     var themeDialogOpen by remember { mutableStateOf(false) }
+    var shoeDialogOpen by remember { mutableStateOf(false) }
+    var editingShoe by remember { mutableStateOf<Shoe?>(null) }
+    var shoeToDelete by remember { mutableStateOf<Shoe?>(null) }
+    val distanceUnit = if (settings.useKm) "km" else "mi"
+    val toDisplayDistance: (Double) -> Double = { km ->
+        if (settings.useKm) km else km * MILES_PER_KM
+    }
+    val shoeSummaries = remember(settings.shoes, finishedWorkouts) {
+        ShoeUsage.summarize(finishedWorkouts, settings.shoes)
+    }
+    val weeklyGoalText = if (settings.weeklyGoalKm <= 0f) {
+        stringResource(R.string.settings_weekly_goal_off)
+    } else {
+        stringResource(
+            R.string.settings_weekly_goal_value,
+            decimalFormat.format(toDisplayDistance(settings.weeklyGoalKm.toDouble())),
+            distanceUnit,
+        )
+    }
 
     var draftAiProvider by remember(aiProvider) { mutableStateOf(aiProvider) }
     var draftAiModel by remember(aiModel) {
@@ -290,6 +321,16 @@ fun SettingsContent(
                     onClick = {
                         haptics(RutaHaptic.Light)
                         goalDialogOpen = true
+                    },
+                )
+                RutaSettingsRow(
+                    icon = RutaIconKey.Flag,
+                    label = stringResource(R.string.settings_weekly_goal),
+                    value = weeklyGoalText,
+                    dividerAbove = true,
+                    onClick = {
+                        haptics(RutaHaptic.Light)
+                        weeklyGoalDialogOpen = true
                     },
                 )
                 RutaSettingsRow(
@@ -498,6 +539,45 @@ fun SettingsContent(
                             onCheckedChange = onRestModeChange,
                             contentDescription = stringResource(R.string.settings_rest_mode),
                         )
+                    },
+                )
+            }
+
+            // ---- Shoes ----
+            SettingsSectionLabel(stringResource(R.string.settings_section_shoes))
+            SettingsGroup {
+                if (shoeSummaries.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.settings_shoes_empty),
+                        style = RutaType.small,
+                        color = tokens.muted,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    )
+                } else {
+                    shoeSummaries.forEachIndexed { index, summary ->
+                        ShoeRow(
+                            summary = summary,
+                            unit = distanceUnit,
+                            formatDistance = { km ->
+                                decimalFormat.format(toDisplayDistance(km))
+                            },
+                            dividerAbove = index > 0,
+                            onClick = {
+                                haptics(RutaHaptic.Light)
+                                editingShoe = summary.shoe
+                                shoeDialogOpen = true
+                            },
+                        )
+                    }
+                }
+                RutaSettingsRow(
+                    icon = RutaIconKey.Plus,
+                    label = stringResource(R.string.settings_shoe_add),
+                    dividerAbove = shoeSummaries.isNotEmpty(),
+                    onClick = {
+                        haptics(RutaHaptic.Light)
+                        editingShoe = null
+                        shoeDialogOpen = true
                     },
                 )
             }
@@ -1234,6 +1314,479 @@ fun SettingsContent(
                 )
             },
         )
+    }
+
+    if (weeklyGoalDialogOpen) {
+        var draftGoalKm by remember(settings.weeklyGoalKm) {
+            mutableStateOf(settings.weeklyGoalKm)
+        }
+        val stepKm = 5f
+        val goalValueText = if (draftGoalKm <= 0f) {
+            stringResource(R.string.settings_weekly_goal_off)
+        } else {
+            stringResource(
+                R.string.settings_weekly_goal_value,
+                decimalFormat.format(toDisplayDistance(draftGoalKm.toDouble())),
+                distanceUnit,
+            )
+        }
+        AlertDialog(
+            onDismissRequest = { weeklyGoalDialogOpen = false },
+            shape = RoundedCornerShape(RutaRadii.xl),
+            containerColor = tokens.surface,
+            titleContentColor = tokens.ink,
+            textContentColor = tokens.ink,
+            title = {
+                Text(
+                    text = stringResource(R.string.settings_weekly_goal_dialog_title),
+                    style = RutaType.heading,
+                )
+            },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Text(
+                        text = stringResource(R.string.settings_weekly_goal_desc),
+                        style = RutaType.small,
+                        color = tokens.muted,
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        StepButton(
+                            icon = RutaIconKey.Minus,
+                            description = stringResource(R.string.settings_weekly_goal_decrease),
+                            onClick = {
+                                draftGoalKm = (draftGoalKm - stepKm).coerceAtLeast(0f)
+                            },
+                        )
+                        Text(
+                            text = goalValueText,
+                            fontFamily = com.omersusin.ruta.ui.theme.JetBrainsMono,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = dataSize.sp,
+                            lineHeight = (dataSize + 4f).sp,
+                            color = tokens.ink,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.weight(1f),
+                        )
+                        StepButton(
+                            icon = RutaIconKey.Plus,
+                            description = stringResource(R.string.settings_weekly_goal_increase),
+                            onClick = {
+                                draftGoalKm = if (draftGoalKm <= 0f) {
+                                    stepKm
+                                } else {
+                                    (draftGoalKm + stepKm).coerceAtMost(300f)
+                                }
+                            },
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                RutaTextAction(
+                    text = stringResource(R.string.settings_done),
+                    onClick = {
+                        onWeeklyGoalChange(draftGoalKm)
+                        weeklyGoalDialogOpen = false
+                    },
+                    color = tokens.ink,
+                )
+            },
+            dismissButton = {
+                RutaTextAction(
+                    text = stringResource(R.string.common_cancel),
+                    onClick = { weeklyGoalDialogOpen = false },
+                    color = tokens.muted,
+                )
+            },
+        )
+    }
+
+    if (shoeDialogOpen) {
+        ShoeEditDialog(
+            original = editingShoe,
+            useKm = settings.useKm,
+            onDismiss = { shoeDialogOpen = false },
+            onSave = { name, startingKm, limitKm, retired ->
+                val base = editingShoe
+                if (base == null) {
+                    onAddShoe(name, startingKm, limitKm)
+                } else {
+                    onUpdateShoe(
+                        base.copy(
+                            name = name,
+                            startingKm = startingKm,
+                            limitKm = limitKm,
+                            retired = retired,
+                        ),
+                    )
+                }
+                shoeDialogOpen = false
+            },
+            onDelete = editingShoe?.let { shoe ->
+                {
+                    shoeDialogOpen = false
+                    shoeToDelete = shoe
+                }
+            },
+        )
+    }
+
+    shoeToDelete?.let { shoe ->
+        AlertDialog(
+            onDismissRequest = { shoeToDelete = null },
+            shape = RoundedCornerShape(RutaRadii.xl),
+            containerColor = tokens.surface,
+            titleContentColor = tokens.ink,
+            textContentColor = tokens.ink,
+            title = {
+                Text(
+                    text = stringResource(R.string.settings_shoe_delete_title, shoe.name),
+                    style = RutaType.heading,
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(R.string.settings_shoe_delete_body),
+                    style = RutaType.small,
+                    color = tokens.muted,
+                )
+            },
+            confirmButton = {
+                RutaTextAction(
+                    text = stringResource(R.string.settings_shoe_delete_confirm),
+                    onClick = {
+                        onRemoveShoe(shoe.id)
+                        shoeToDelete = null
+                    },
+                    color = tokens.coralText,
+                )
+            },
+            dismissButton = {
+                RutaTextAction(
+                    text = stringResource(R.string.common_cancel),
+                    onClick = { shoeToDelete = null },
+                    color = tokens.muted,
+                )
+            },
+        )
+    }
+}
+
+private const val MILES_PER_KM = 0.621371
+
+private fun parseDistanceKm(text: String, factor: Double): Double? {
+    val trimmed = text.trim()
+    if (trimmed.isEmpty()) return 0.0
+    val value = trimmed.replace(',', '.').toDoubleOrNull() ?: return null
+    if (!value.isFinite() || value < 0.0) return null
+    return (value / factor).coerceIn(0.0, 100_000.0)
+}
+
+private fun formatDistanceInput(displayValue: Double): String {
+    val format = NumberFormat.getInstance(Locale.ROOT).apply {
+        minimumFractionDigits = 0
+        maximumFractionDigits = 2
+        isGroupingUsed = false
+    }
+    return format.format(displayValue.coerceAtLeast(0.0))
+}
+
+@Composable
+private fun ShoeEditDialog(
+    original: Shoe?,
+    useKm: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (String, Double, Double, Boolean) -> Unit,
+    onDelete: (() -> Unit)?,
+) {
+    val tokens = RutaThemeTokens.extended
+    val haptics = rememberRutaHaptics()
+    val unit = if (useKm) "km" else "mi"
+    val factor = if (useKm) 1.0 else MILES_PER_KM
+    var name by remember(original?.id) { mutableStateOf(original?.name.orEmpty()) }
+    var startingText by remember(original?.id) {
+        mutableStateOf(formatDistanceInput((original?.startingKm ?: 0.0) * factor))
+    }
+    var limitText by remember(original?.id) {
+        mutableStateOf(formatDistanceInput((original?.limitKm ?: 800.0) * factor))
+    }
+    var retired by remember(original?.id) { mutableStateOf(original?.retired ?: false) }
+    var showError by remember(original?.id) { mutableStateOf(false) }
+    val startingKm = parseDistanceKm(startingText, factor)
+    val limitKm = parseDistanceKm(limitText, factor)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(RutaRadii.xl),
+        containerColor = tokens.surface,
+        titleContentColor = tokens.ink,
+        textContentColor = tokens.ink,
+        title = {
+            Text(
+                text = stringResource(
+                    if (original == null) R.string.settings_shoe_add
+                    else R.string.settings_shoe_edit,
+                ),
+                style = RutaType.heading,
+            )
+        },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = {
+                        name = it.take(80)
+                        showError = false
+                    },
+                    label = {
+                        Text(
+                            text = stringResource(R.string.settings_shoe_name),
+                            style = RutaType.small,
+                        )
+                    },
+                    placeholder = {
+                        Text(
+                            text = stringResource(R.string.settings_shoe_name_placeholder),
+                            style = RutaType.small,
+                        )
+                    },
+                    textStyle = RutaType.body.copy(color = tokens.ink),
+                    singleLine = true,
+                    shape = RoundedCornerShape(RutaRadii.sm),
+                    colors = aiFieldColors(tokens),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = startingText,
+                    onValueChange = {
+                        startingText = it.take(12)
+                        showError = false
+                    },
+                    label = {
+                        Text(
+                            text = stringResource(R.string.settings_shoe_starting, unit),
+                            style = RutaType.small,
+                        )
+                    },
+                    textStyle = RutaType.body.copy(color = tokens.ink),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    shape = RoundedCornerShape(RutaRadii.sm),
+                    colors = aiFieldColors(tokens),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = limitText,
+                    onValueChange = {
+                        limitText = it.take(12)
+                        showError = false
+                    },
+                    label = {
+                        Text(
+                            text = stringResource(R.string.settings_shoe_limit, unit),
+                            style = RutaType.small,
+                        )
+                    },
+                    supportingText = {
+                        Text(
+                            text = stringResource(R.string.settings_shoe_limit_hint),
+                            style = RutaType.small,
+                        )
+                    },
+                    textStyle = RutaType.body.copy(color = tokens.ink),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    shape = RoundedCornerShape(RutaRadii.sm),
+                    colors = aiFieldColors(tokens),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (original != null) {
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_shoe_retired_toggle),
+                            style = RutaType.body.copy(fontWeight = FontWeight.Medium),
+                            color = tokens.ink,
+                            modifier = Modifier.weight(1f),
+                        )
+                        RutaV5Switch(
+                            checked = retired,
+                            onCheckedChange = { retired = it },
+                            contentDescription = stringResource(R.string.settings_shoe_retired_toggle),
+                        )
+                    }
+                }
+                if (showError) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = stringResource(R.string.settings_shoe_invalid),
+                        style = RutaType.small.copy(fontWeight = FontWeight.SemiBold),
+                        color = tokens.coralText,
+                    )
+                }
+                if (onDelete != null) {
+                    Spacer(Modifier.height(8.dp))
+                    RutaTextAction(
+                        text = stringResource(R.string.settings_shoe_delete),
+                        onClick = {
+                            haptics(RutaHaptic.Light)
+                            onDelete()
+                        },
+                        color = tokens.coralText,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            RutaTextAction(
+                text = stringResource(R.string.settings_shoe_save),
+                onClick = {
+                    if (name.isNotBlank() && startingKm != null && limitKm != null) {
+                        haptics(RutaHaptic.Light)
+                        onSave(name.trim(), startingKm, limitKm, retired)
+                    } else {
+                        showError = true
+                    }
+                },
+                color = tokens.ink,
+            )
+        },
+        dismissButton = {
+            RutaTextAction(
+                text = stringResource(R.string.common_cancel),
+                onClick = onDismiss,
+                color = tokens.muted,
+            )
+        },
+    )
+}
+
+@Composable
+private fun ShoeRow(
+    summary: ShoeSummary,
+    unit: String,
+    formatDistance: (Double) -> String,
+    dividerAbove: Boolean,
+    onClick: () -> Unit,
+) {
+    val tokens = RutaThemeTokens.extended
+    val fontScale = LocalDensity.current.fontScale
+    val showIcon = fontScale < 1.8f
+    val pressedTint = if (tokens.isDark) 0.06f else 0.045f
+    val shoe = summary.shoe
+    val usageText = if (summary.limitKm > 0.0) {
+        stringResource(
+            R.string.settings_shoe_usage,
+            "${formatDistance(summary.totalKm)} $unit",
+            "${formatDistance(summary.limitKm)} $unit",
+            summary.runCount,
+        )
+    } else {
+        stringResource(
+            R.string.settings_shoe_usage_no_limit,
+            "${formatDistance(summary.totalKm)} $unit",
+            summary.runCount,
+        )
+    }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        if (dividerAbove) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = if (showIcon) 56.dp else 0.dp)
+                    .height(1.dp)
+                    .background(tokens.line),
+            )
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .rutaPressable(tintAlpha = pressedTint, onClick = onClick)
+                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = shoe.name,
+                        style = RutaType.body.copy(fontWeight = FontWeight.SemiBold),
+                        color = tokens.ink,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = usageText,
+                        style = RutaType.small,
+                        color = tokens.muted,
+                    )
+                }
+                if (shoe.retired || summary.isOverLimit) {
+                    Spacer(Modifier.width(8.dp))
+                    val badgeShape = RoundedCornerShape(RutaRadii.sm)
+                    val badgeText = if (shoe.retired) {
+                        stringResource(R.string.settings_shoe_retired)
+                    } else {
+                        stringResource(R.string.gear_over_limit)
+                    }
+                    Text(
+                        text = badgeText.uppercase(LocalConfiguration.current.locales[0]),
+                        style = RutaType.label,
+                        color = if (shoe.retired) tokens.muted else tokens.coralText,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .clip(badgeShape)
+                            .background(if (shoe.retired) tokens.surface2 else tokens.coralSoft)
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                }
+            }
+            if (summary.limitKm > 0.0) {
+                Spacer(Modifier.height(8.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(tokens.line),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(summary.fraction.coerceIn(0f, 1f))
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(
+                                when {
+                                    summary.isOverLimit -> tokens.coral
+                                    shoe.retired -> tokens.muted
+                                    else -> tokens.ink
+                                },
+                            ),
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = if (summary.isOverLimit) {
+                        stringResource(R.string.gear_over_limit)
+                    } else {
+                        stringResource(
+                            R.string.settings_shoe_remaining,
+                            "${formatDistance(summary.remainingKm)} $unit",
+                        )
+                    },
+                    style = RutaType.small,
+                    color = if (summary.isOverLimit) tokens.coralText else tokens.muted,
+                )
+            }
+        }
     }
 }
 

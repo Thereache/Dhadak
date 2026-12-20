@@ -11,4 +11,75 @@
     <string name="effort_ten_km">Fastest 10 km</string>
     <string name="effort_half_marathon">Fastest half marathon</string>
     <string name="effort_marathon">Fastest marathon</string>
+
+    <!-- Weekly distance goal on Stats and Settings. -->
+    <string name="stats_weekly_goal">Weekly goal</string>
+    <string name="stats_weekly_goal_range">Mon to Sun</string>
+    <string name="stats_weekly_goal_of">of %1$s goal</string>
+    <string name="stats_weekly_goal_reached">Weekly goal reached</string>
+    <string name="stats_weekly_goal_remaining">%1$s to go this week</string>
+    <string name="settings_weekly_goal">Weekly distance goal</string>
+    <string name="settings_weekly_goal_value">%1$s %2$s</string>
+    <string name="settings_weekly_goal_off">Off</string>
+    <string name="settings_weekly_goal_dialog_title">Weekly distance goal</string>
+    <string name="settings_weekly_goal_desc">Finished runs from Monday to Sunday count toward this goal. Set it to off to hide the card on Stats.</string>
+    <string name="settings_weekly_goal_decrease">Decrease weekly goal</string>
+    <string name="settings_weekly_goal_increase">Increase weekly goal</string>
+
+    <!-- Shoe mileage tracking. -->
+    <string name="gear_label">Shoe</string>
+    <string name="gear_dialog_title">Choose shoe</string>
+    <string name="gear_none">No shoe</string>
+    <string name="gear_empty">No shoes yet. Add a pair in Settings.</string>
+    <string name="gear_retired_name">%1$s (retired)</string>
+    <string name="gear_over_limit">Limit reached</string>
+    <string name="settings_section_shoes">Shoes</string>
+    <string name="settings_shoes_empty">Add a pair to track its mileage across runs.</string>
+    <string name="settings_shoe_add">Add shoe</string>
+    <string name="settings_shoe_edit">Edit shoe</string>
+    <string name="settings_shoe_name">Name</string>
+    <string name="settings_shoe_name_placeholder">Daily trainer</string>
+    <string name="settings_shoe_starting">Starting distance (%1$s)</string>
+    <string name="settings_shoe_limit">Retirement limit (%1$s)</string>
+    <string name="settings_shoe_limit_hint">0 means no limit</string>
+    <string name="settings_shoe_usage">%1$s of %2$s · %3$d runs</string>
+    <string name="settings_shoe_usage_no_limit">%1$s · %2$d runs</string>
+    <string name="settings_shoe_remaining">%1$s left</string>
+    <string name="settings_shoe_retired">Retired</string>
+    <string name="settings_shoe_retired_toggle">Retired</string>
+    <string name="settings_shoe_delete">Delete shoe</string>
+    <string name="settings_shoe_delete_title">Delete %1$s?</string>
+    <string name="settings_shoe_delete_body">Runs keep their history; their shoe assignment is cleared.</string>
+    <string name="settings_shoe_delete_confirm">Delete</string>
+    <string name="settings_shoe_invalid">Enter a name and distances of 0 or more.</string>
+    <string name="settings_shoe_save">Save</string>
+
+    <!-- Run detail additions. -->
+    <string name="history_detail_splits">Splits</string>
+    <string name="history_detail_best_efforts">Best efforts</string>
+
+    <!-- Interval workouts. -->
+    <string name="interval_setup_title">Interval workout</string>
+    <string name="interval_active_title">Intervals running</string>
+    <string name="interval_run">Run</string>
+    <string name="interval_rest">Rest</string>
+    <string name="interval_done">Done</string>
+    <string name="interval_round_of">Round %1$d of %2$d</string>
+    <string name="interval_overall">Total %1$s</string>
+    <string name="interval_summary">%1$s run · %2$s rest · %3$d rounds</string>
+    <string name="interval_presets">Presets</string>
+    <string name="interval_custom">Custom</string>
+    <string name="interval_work">Work</string>
+    <string name="interval_rest_label">Rest</string>
+    <string name="interval_rounds">Rounds</string>
+    <string name="interval_start">Start intervals</string>
+    <string name="interval_stop">Stop intervals</string>
+    <string name="interval_stop_short">Stop</string>
+    <string name="interval_clear">Dismiss</string>
+    <string name="interval_decrease_work">Decrease work time</string>
+    <string name="interval_increase_work">Increase work time</string>
+    <string name="interval_decrease_rest">Decrease rest time</string>
+    <string name="interval_increase_rest">Increase rest time</string>
+    <string name="interval_decrease_rounds">Decrease rounds</string>
+    <string name="interval_increase_rounds">Increase rounds</string>
 </resources>

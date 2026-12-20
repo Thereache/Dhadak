@@ -73,6 +73,17 @@ android {
     buildFeatures {
         compose = true
     }
+
+    sourceSets {
+        // MigrationTestHelper reads exported schemas from instrumentation assets.
+        getByName("androidTest").assets.srcDir("$projectDir/schemas")
+    }
+}
+
+ksp {
+    // Room exports every schema version to app/schemas so migrations stay
+    // reproducible and reviewable in git.
+    arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 // TODO(build): express the Kotlin JVM target through AGP 9 built-in Kotlin
@@ -101,4 +112,8 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.org.json)
+
+    androidTestImplementation(libs.androidx.room.testing)
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.runner)
 }

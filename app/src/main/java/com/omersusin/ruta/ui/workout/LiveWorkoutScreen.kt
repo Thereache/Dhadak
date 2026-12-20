@@ -28,10 +28,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -67,9 +69,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.omersusin.ruta.R
 import com.omersusin.ruta.data.Calibration
+import com.omersusin.ruta.data.IntervalPhase
+import com.omersusin.ruta.data.IntervalPlan
+import com.omersusin.ruta.data.IntervalSnapshot
 import com.omersusin.ruta.service.LiveWorkoutState
 import com.omersusin.ruta.service.NowPlayingUiState
 import com.omersusin.ruta.ui.components.LocalRutaGlassBackdrop
+import com.omersusin.ruta.ui.components.RutaButton
+import com.omersusin.ruta.ui.components.RutaButtonVariant
 import com.omersusin.ruta.ui.components.RutaGlassIconButton
 import com.omersusin.ruta.ui.components.RutaGpsPill
 import com.omersusin.ruta.ui.components.RutaHaptic
@@ -77,6 +84,7 @@ import com.omersusin.ruta.ui.components.RutaIcon
 import com.omersusin.ruta.ui.components.RutaIconKey
 import com.omersusin.ruta.ui.components.RutaMapGlassPill
 import com.omersusin.ruta.ui.components.RutaSheet
+import com.omersusin.ruta.ui.components.RutaTextAction
 import com.omersusin.ruta.ui.components.RutaTrio
 import com.omersusin.ruta.ui.components.RutaTrioItem
 import com.omersusin.ruta.ui.components.rememberRutaGlassBackdropState
@@ -125,6 +133,8 @@ fun LiveWorkoutContent(
     onMusicNextClick: () -> Unit = {},
     nowPlaying: NowPlayingUiState = NowPlayingUiState(),
     showNowPlaying: Boolean = false,
+    onStartIntervals: (IntervalPlan) -> Unit = {},
+    onStopIntervals: () -> Unit = {},
 ) {
     val tokens = RutaThemeTokens.extended
     val haptics = rememberRutaHaptics()
@@ -204,8 +214,10 @@ fun LiveWorkoutContent(
     val live = !state.isPaused && !waiting
     val dotAlpha = if (reduced || !live) 1f else pulseAlpha
 
-    var intervalOn by remember { mutableStateOf(false) }
+    var intervalDialogOpen by remember { mutableStateOf(false) }
     var recenterSignal by remember { mutableStateOf(0) }
+    val intervalSnapshot = state.interval
+    val intervalActive = intervalSnapshot != null && !intervalSnapshot.isComplete
 
     val hasMusicSession = showNowPlaying &&
         (nowPlaying.isPlaying || nowPlaying.title.isNotBlank() || nowPlaying.artwork != null)
@@ -393,6 +405,17 @@ fun LiveWorkoutContent(
                         ),
                     )
 
+                    if (intervalSnapshot != null) {
+                        Spacer(Modifier.height(14.dp))
+                        IntervalLiveCard(
+                            snapshot = intervalSnapshot,
+                            onStop = {
+                                haptics(RutaHaptic.Light)
+                                onStopIntervals()
+                            },
+                        )
+                    }
+
                     if (useKm && splitsSeconds.isNotEmpty()) {
                         Spacer(Modifier.height(14.dp))
                         Splits(splitsSeconds = splitsSeconds)
@@ -401,12 +424,12 @@ fun LiveWorkoutContent(
                     Spacer(Modifier.height(14.dp))
                     ToolsRow(
                         showMarker = showMarkerControls,
-                        intervalOn = intervalOn,
+                        intervalOn = intervalActive,
                         onMarkerClick = onMarkerClick,
                         onCameraClick = onCameraClick,
                         onIntervalClick = {
                             haptics(RutaHaptic.Light)
-                            intervalOn = !intervalOn
+                            intervalDialogOpen = true
                         },
                     )
 
@@ -484,6 +507,355 @@ fun LiveWorkoutContent(
             }
         }
     }
+
+    if (intervalDialogOpen) {
+        IntervalSetupDialog(
+            activeSnapshot = intervalSnapshot,
+            onStart = { plan ->
+                intervalDialogOpen = false
+                haptics(RutaHaptic.Heavy)
+                onStartIntervals(plan)
+            },
+            onStop = {
+                intervalDialogOpen = false
+                haptics(RutaHaptic.Light)
+                onStopIntervals()
+            },
+            onDismiss = { intervalDialogOpen = false },
+        )
+    }
+}
+
+@Composable
+private fun IntervalLiveCard(
+    snapshot: IntervalSnapshot,
+    onStop: () -> Unit,
+) {
+    val tokens = RutaThemeTokens.extended
+    val locale = LocalConfiguration.current.locales[0]
+    val phaseRes = when (snapshot.phase) {
+        IntervalPhase.WORK -> R.string.interval_run
+        IntervalPhase.REST -> R.string.interval_rest
+        IntervalPhase.DONE -> R.string.interval_done
+    }
+    val phaseColor = when (snapshot.phase) {
+        IntervalPhase.WORK -> tokens.ink
+        IntervalPhase.REST -> tokens.greenText
+        IntervalPhase.DONE -> tokens.greenText
+    }
+    val shape = RoundedCornerShape(RutaRadii.lg)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(tokens.surface)
+            .border(1.dp, tokens.line, shape)
+            .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 12.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(
+                        R.string.interval_round_of,
+                        snapshot.round,
+                        snapshot.plan.rounds,
+                    ).uppercase(locale),
+                    style = RutaType.label,
+                    color = tokens.muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = stringResource(phaseRes).uppercase(locale),
+                    style = RutaType.heading,
+                    color = phaseColor,
+                    maxLines = 1,
+                )
+            }
+            if (!snapshot.isComplete) {
+                Text(
+                    text = formatCountdown(snapshot.remainingSeconds),
+                    style = RutaType.data,
+                    color = tokens.ink,
+                    maxLines = 1,
+                )
+            }
+            Spacer(Modifier.width(4.dp))
+            RutaTextAction(
+                text = stringResource(
+                    if (snapshot.isComplete) R.string.interval_clear else R.string.interval_stop_short,
+                ),
+                onClick = onStop,
+                color = tokens.muted,
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(end = 8.dp)
+                .height(6.dp)
+                .clip(RoundedCornerShape(3.dp))
+                .background(tokens.line),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(
+                        if (snapshot.isComplete) 1f else snapshot.phaseFraction.coerceIn(0f, 1f),
+                    )
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(if (snapshot.phase == IntervalPhase.REST) tokens.green else tokens.ink),
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = stringResource(
+                R.string.interval_overall,
+                "${formatCountdown(snapshot.elapsedSeconds)} / ${formatCountdown(snapshot.totalSeconds)}",
+            ),
+            style = RutaType.small,
+            color = tokens.muted,
+            maxLines = 1,
+            modifier = Modifier.padding(end = 8.dp),
+        )
+    }
+}
+
+@Composable
+private fun IntervalSetupDialog(
+    activeSnapshot: IntervalSnapshot?,
+    onStart: (IntervalPlan) -> Unit,
+    onStop: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val tokens = RutaThemeTokens.extended
+    val haptics = rememberRutaHaptics()
+    val locale = LocalConfiguration.current.locales[0]
+    val initialPlan = activeSnapshot?.plan ?: IntervalPlan.PRESETS.first()
+    var workSeconds by remember(initialPlan) { mutableStateOf(initialPlan.workSeconds) }
+    var restSeconds by remember(initialPlan) { mutableStateOf(initialPlan.restSeconds) }
+    var rounds by remember(initialPlan) { mutableStateOf(initialPlan.rounds) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(RutaRadii.xl),
+        containerColor = tokens.surface,
+        titleContentColor = tokens.ink,
+        textContentColor = tokens.ink,
+        title = {
+            Text(
+                text = stringResource(R.string.interval_setup_title),
+                style = RutaType.heading,
+            )
+        },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                if (activeSnapshot != null && !activeSnapshot.isComplete) {
+                    Text(
+                        text = stringResource(R.string.interval_active_title),
+                        style = RutaType.body.copy(fontWeight = FontWeight.SemiBold),
+                        color = tokens.ink,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = stringResource(
+                            R.string.interval_summary,
+                            formatCountdown(activeSnapshot.plan.workSeconds.toLong()),
+                            formatCountdown(activeSnapshot.plan.restSeconds.toLong()),
+                            activeSnapshot.plan.rounds,
+                        ),
+                        style = RutaType.small,
+                        color = tokens.muted,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    RutaButton(
+                        text = stringResource(R.string.interval_stop),
+                        onClick = onStop,
+                        variant = RutaButtonVariant.Outline,
+                    )
+                    Spacer(Modifier.height(14.dp))
+                }
+                Text(
+                    text = stringResource(R.string.interval_presets).uppercase(locale),
+                    style = RutaType.label,
+                    color = tokens.muted,
+                )
+                Spacer(Modifier.height(6.dp))
+                IntervalPlan.PRESETS.forEach { preset ->
+                    val selected = preset.workSeconds == workSeconds &&
+                        preset.restSeconds == restSeconds &&
+                        preset.rounds == rounds
+                    val presetShape = RoundedCornerShape(RutaRadii.sm)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 44.dp)
+                            .clip(presetShape)
+                            .background(if (selected) tokens.ink else tokens.surface)
+                            .border(1.dp, if (selected) tokens.ink else tokens.line, presetShape)
+                            .rutaPressable(tintAlpha = if (tokens.isDark) 0.06f else 0.045f) {
+                                haptics(RutaHaptic.Light)
+                                workSeconds = preset.workSeconds
+                                restSeconds = preset.restSeconds
+                                rounds = preset.rounds
+                            }
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(
+                                R.string.interval_summary,
+                                formatCountdown(preset.workSeconds.toLong()),
+                                formatCountdown(preset.restSeconds.toLong()),
+                                preset.rounds,
+                            ),
+                            style = RutaType.small.copy(fontWeight = FontWeight.SemiBold),
+                            color = if (selected) tokens.paper else tokens.ink,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = stringResource(R.string.interval_custom).uppercase(locale),
+                    style = RutaType.label,
+                    color = tokens.muted,
+                )
+                Spacer(Modifier.height(4.dp))
+                IntervalStepper(
+                    label = stringResource(R.string.interval_work),
+                    value = formatCountdown(workSeconds.toLong()),
+                    decreaseDescription = stringResource(R.string.interval_decrease_work),
+                    increaseDescription = stringResource(R.string.interval_increase_work),
+                    onMinus = {
+                        workSeconds = (workSeconds - 15).coerceAtLeast(IntervalPlan.MIN_SECONDS)
+                    },
+                    onPlus = {
+                        workSeconds = (workSeconds + 15).coerceAtMost(IntervalPlan.MAX_SECONDS)
+                    },
+                )
+                IntervalStepper(
+                    label = stringResource(R.string.interval_rest_label),
+                    value = formatCountdown(restSeconds.toLong()),
+                    decreaseDescription = stringResource(R.string.interval_decrease_rest),
+                    increaseDescription = stringResource(R.string.interval_increase_rest),
+                    onMinus = {
+                        restSeconds = (restSeconds - 15).coerceAtLeast(IntervalPlan.MIN_SECONDS)
+                    },
+                    onPlus = {
+                        restSeconds = (restSeconds + 15).coerceAtMost(IntervalPlan.MAX_SECONDS)
+                    },
+                )
+                IntervalStepper(
+                    label = stringResource(R.string.interval_rounds),
+                    value = rounds.toString(),
+                    decreaseDescription = stringResource(R.string.interval_decrease_rounds),
+                    increaseDescription = stringResource(R.string.interval_increase_rounds),
+                    onMinus = {
+                        rounds = (rounds - 1).coerceAtLeast(IntervalPlan.MIN_ROUNDS)
+                    },
+                    onPlus = {
+                        rounds = (rounds + 1).coerceAtMost(IntervalPlan.MAX_ROUNDS)
+                    },
+                )
+            }
+        },
+        confirmButton = {
+            RutaTextAction(
+                text = stringResource(R.string.interval_start),
+                onClick = {
+                    onStart(IntervalPlan.custom(workSeconds, restSeconds, rounds))
+                },
+                color = tokens.ink,
+            )
+        },
+        dismissButton = {
+            RutaTextAction(
+                text = stringResource(R.string.common_cancel),
+                onClick = onDismiss,
+                color = tokens.muted,
+            )
+        },
+    )
+}
+
+@Composable
+private fun IntervalStepper(
+    label: String,
+    value: String,
+    decreaseDescription: String,
+    increaseDescription: String,
+    onMinus: () -> Unit,
+    onPlus: () -> Unit,
+) {
+    val tokens = RutaThemeTokens.extended
+    val haptics = rememberRutaHaptics()
+    val buttonShape = RoundedCornerShape(RutaRadii.md)
+    val pressedTint = if (tokens.isDark) 0.06f else 0.045f
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = RutaType.body.copy(fontWeight = FontWeight.Medium),
+            color = tokens.ink,
+            modifier = Modifier.weight(1f),
+        )
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(buttonShape)
+                .background(tokens.surface)
+                .border(1.dp, tokens.lineStrong, buttonShape)
+                .rutaPressable(tintAlpha = pressedTint) {
+                    haptics(RutaHaptic.Light)
+                    onMinus()
+                }
+                .semantics { contentDescription = decreaseDescription },
+            contentAlignment = Alignment.Center,
+        ) {
+            RutaIcon(key = RutaIconKey.Minus, contentDescription = null, size = 18.dp, tint = tokens.ink)
+        }
+        Text(
+            text = value,
+            style = RutaType.data,
+            color = tokens.ink,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            modifier = Modifier.widthIn(min = 64.dp).padding(horizontal = 6.dp),
+        )
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(buttonShape)
+                .background(tokens.surface)
+                .border(1.dp, tokens.lineStrong, buttonShape)
+                .rutaPressable(tintAlpha = pressedTint) {
+                    haptics(RutaHaptic.Light)
+                    onPlus()
+                }
+                .semantics { contentDescription = increaseDescription },
+            contentAlignment = Alignment.Center,
+        ) {
+            RutaIcon(key = RutaIconKey.Plus, contentDescription = null, size = 18.dp, tint = tokens.ink)
+        }
+    }
+}
+
+private fun formatCountdown(totalSeconds: Long): String {
+    val safe = totalSeconds.coerceAtLeast(0L)
+    val minutes = safe / 60L
+    val secs = safe % 60L
+    return String.format(java.util.Locale.ROOT, "%d:%02d", minutes, secs)
 }
 
 @Composable

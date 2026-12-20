@@ -11,7 +11,7 @@ class WorkoutRepository(private val workoutDao: WorkoutDao) {
 
     suspend fun startWorkout(
         startedAtMillis: Long,
-        mode: String = "walk",
+        mode: String = "run",
     ): Long =
         workoutDao.insertWorkout(
             WorkoutEntity(
@@ -118,6 +118,16 @@ class WorkoutRepository(private val workoutDao: WorkoutDao) {
 
     suspend fun updateWorkoutJournal(workoutId: Long, title: String?, note: String?) {
         workoutDao.updateWorkoutJournal(workoutId, title, note)
+    }
+
+    /** Assigns or clears the shoe for one run. */
+    suspend fun setWorkoutGear(workoutId: Long, gearId: String?) {
+        workoutDao.setWorkoutGear(workoutId, gearId)
+    }
+
+    /** Clears every run pointing at a removed shoe. */
+    suspend fun clearGearAssignments(gearId: String) {
+        workoutDao.clearGearAssignments(gearId)
     }
 
     suspend fun addBreakMarker(

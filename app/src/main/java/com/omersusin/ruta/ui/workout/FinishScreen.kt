@@ -54,6 +54,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.omersusin.ruta.R
 import com.omersusin.ruta.data.DistanceUnits
+import com.omersusin.ruta.data.Shoe
+import com.omersusin.ruta.ui.components.GearPickerDialog
 import com.omersusin.ruta.ui.components.RutaButton
 import com.omersusin.ruta.ui.components.LocalRutaGlassBackdrop
 import com.omersusin.ruta.ui.components.RutaButtonVariant
@@ -100,6 +102,7 @@ data class FinishSummary(
     val title: String?,
     val note: String?,
     val mode: String,
+    val gearId: String? = null,
 )
 
 /**
@@ -117,6 +120,8 @@ fun FinishContent(
     onNoteSave: (String?) -> Unit,
     onAddPhoto: () -> Unit,
     onShare: () -> Unit,
+    shoes: List<Shoe> = emptyList(),
+    onGearSelect: (String?) -> Unit = {},
 ) {
     val tokens = RutaThemeTokens.extended
     val haptics = rememberRutaHaptics()
@@ -210,6 +215,7 @@ fun FinishContent(
     }
     var titleDialogOpen by remember { mutableStateOf(false) }
     var noteDialogOpen by remember { mutableStateOf(false) }
+    var gearDialogOpen by remember { mutableStateOf(false) }
 
     val fullKms = summary.splitsSeconds.size
     val shownSplits = summary.splitsSeconds.takeLast(4)
@@ -569,6 +575,52 @@ fun FinishContent(
                                 )
                             }
                         }
+                        Spacer(Modifier.height(10.dp))
+                        val selectedShoe = shoes.firstOrNull { it.id == summary.gearId }
+                        val gearShape = RoundedCornerShape(RutaRadii.lg)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 56.dp)
+                                .clip(gearShape)
+                                .background(tokens.surface)
+                                .border(1.dp, tokens.line, gearShape)
+                                .rutaPressable(tintAlpha = rowTint) {
+                                    haptics(RutaHaptic.Light)
+                                    gearDialogOpen = true
+                                }
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RutaIcon(
+                                key = RutaIconKey.Footsteps,
+                                contentDescription = null,
+                                size = 19.dp,
+                                tint = tokens.muted,
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.gear_label),
+                                    style = RutaType.small,
+                                    color = tokens.muted,
+                                )
+                                Text(
+                                    text = selectedShoe?.name ?: stringResource(R.string.gear_none),
+                                    style = RutaType.body.copy(fontWeight = FontWeight.SemiBold),
+                                    color = if (selectedShoe == null) tokens.muted else tokens.ink,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            RutaIcon(
+                                key = RutaIconKey.Chev,
+                                contentDescription = null,
+                                size = 16.dp,
+                                tint = tokens.muted,
+                            )
+                        }
                         Spacer(Modifier.height(16.dp))
                     }
 
@@ -637,6 +689,19 @@ fun FinishContent(
                 haptics(RutaHaptic.Heavy)
                 onNoteSave(clean.ifBlank { null })
             },
+        )
+    }
+
+    if (gearDialogOpen) {
+        GearPickerDialog(
+            shoes = shoes,
+            selectedId = summary.gearId,
+            onSelect = { gearId ->
+                gearDialogOpen = false
+                haptics(RutaHaptic.Light)
+                onGearSelect(gearId)
+            },
+            onDismiss = { gearDialogOpen = false },
         )
     }
 }

@@ -71,6 +71,10 @@ data class RutaSettings(
     val aiCacheHash: String = "",
     /** "system", "light" or "dark"; system follows the device setting. */
     val themeMode: String = "system",
+    /** Weekly run distance goal in kilometres; 0 turns the goal off. */
+    val weeklyGoalKm: Float = 20f,
+    /** On-device shoe list used for mileage tracking (stored as JSON). */
+    val shoes: List<Shoe> = emptyList(),
 )
 
 class SettingsRepository(context: Context) {
@@ -111,6 +115,8 @@ class SettingsRepository(context: Context) {
                 aiCacheText = prefs[Keys.AI_CACHE_TEXT] ?: "",
                 aiCacheHash = prefs[Keys.AI_CACHE_HASH] ?: "",
                 themeMode = prefs[Keys.THEME_MODE] ?: "system",
+                weeklyGoalKm = prefs[Keys.WEEKLY_GOAL_KM] ?: RutaSettings().weeklyGoalKm,
+                shoes = ShoeCodec.decode(prefs[Keys.SHOES_JSON]),
             )
         }
 
@@ -241,6 +247,59 @@ class SettingsRepository(context: Context) {
         dataStore.edit { it[Keys.THEME_MODE] = allowed }
     }
 
+    suspend fun setWeeklyGoalKm(goalKm: Float) {
+        val clean = if (goalKm.isFinite()) goalKm.coerceIn(0f, 300f) else 0f
+        dataStore.edit { it[Keys.WEEKLY_GOAL_KM] = clean }
+    }
+
+    /** Adds a shoe and returns it, or null when the name is blank. */
+    suspend fun addShoe(
+        name: String,
+        startingKm: Double = 0.0,
+        limitKm: Double = 800.0,
+    ): Shoe? {
+        val cleanName = name.trim().take(80)
+        if (cleanName.isEmpty()) return null
+        val shoe = Shoe(
+            id = java.util.UUID.randomUUID().toString(),
+            name = cleanName,
+            startingKm = cleanKm(startingKm, 0.0),
+            limitKm = cleanKm(limitKm, 800.0),
+        )
+        dataStore.edit { prefs ->
+            val current = ShoeCodec.decode(prefs[Keys.SHOES_JSON])
+            prefs[Keys.SHOES_JSON] = ShoeCodec.encode(current + shoe)
+        }
+        return shoe
+    }
+
+    /** Replaces an existing shoe with the same id, keeping list order. */
+    suspend fun updateShoe(shoe: Shoe) {
+        val cleanName = shoe.name.trim().take(80)
+        if (cleanName.isEmpty()) return
+        val clean = shoe.copy(
+            name = cleanName,
+            startingKm = cleanKm(shoe.startingKm, 0.0),
+            limitKm = cleanKm(shoe.limitKm, 800.0),
+        )
+        dataStore.edit { prefs ->
+            val current = ShoeCodec.decode(prefs[Keys.SHOES_JSON])
+            prefs[Keys.SHOES_JSON] = ShoeCodec.encode(
+                current.map { if (it.id == clean.id) clean else it },
+            )
+        }
+    }
+
+    suspend fun removeShoe(shoeId: String) {
+        dataStore.edit { prefs ->
+            val current = ShoeCodec.decode(prefs[Keys.SHOES_JSON])
+            prefs[Keys.SHOES_JSON] = ShoeCodec.encode(current.filterNot { it.id == shoeId })
+        }
+    }
+
+    private fun cleanKm(value: Double, fallback: Double): Double =
+        if (value.isFinite()) value.coerceIn(0.0, 100_000.0) else fallback
+
     private object Keys {
         val GOAL_STEPS = intPreferencesKey("goal_steps")
         val USE_KM = booleanPreferencesKey("use_km")
@@ -269,5 +328,7 @@ class SettingsRepository(context: Context) {
         val AI_CACHE_TEXT = stringPreferencesKey("ai_cache_text")
         val AI_CACHE_HASH = stringPreferencesKey("ai_cache_hash")
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val WEEKLY_GOAL_KM = floatPreferencesKey("weekly_goal_km")
+        val SHOES_JSON = stringPreferencesKey("shoes_json")
     }
 }

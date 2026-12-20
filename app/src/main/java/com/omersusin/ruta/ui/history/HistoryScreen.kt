@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -78,10 +79,13 @@ import androidx.compose.ui.unit.sp
 import com.omersusin.ruta.R
 import com.omersusin.ruta.data.CalorieEstimator
 import com.omersusin.ruta.data.GeoMath
+import com.omersusin.ruta.data.RunRecords
+import com.omersusin.ruta.data.Shoe
 import com.omersusin.ruta.data.db.BreakMarkerEntity
 import com.omersusin.ruta.data.db.RoutePointEntity
 import com.omersusin.ruta.data.db.WorkoutEntity
 import com.omersusin.ruta.ui.home.RutaMap
+import com.omersusin.ruta.ui.components.GearPickerDialog
 import com.omersusin.ruta.ui.components.RutaButton
 import com.omersusin.ruta.ui.components.RutaCard
 import com.omersusin.ruta.ui.components.RutaButtonVariant
@@ -106,6 +110,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle as JavaTextStyle
 import java.util.Locale
 import kotlin.math.min
+import kotlin.math.roundToLong
 import kotlinx.coroutines.launch
 import org.maplibre.android.geometry.LatLng
 
@@ -1121,12 +1126,33 @@ fun WorkoutDetailContent(
     onBackClick: () -> Unit,
     onExportGpxClick: () -> Unit = {},
     onExportKmlClick: () -> Unit = {},
+    routeEntities: List<RoutePointEntity> = emptyList(),
+    shoes: List<Shoe> = emptyList(),
+    onGearSelect: (String?) -> Unit = {},
 ) {
     val tokens = RutaThemeTokens.extended
     val haptics = rememberRutaHaptics()
     val locale = LocalConfiguration.current.locales[0]
     val numberFormat = remember(locale) { NumberFormat.getIntegerInstance(locale) }
     var expandedMarkerId by remember { mutableStateOf<Long?>(null) }
+    var gearDialogOpen by remember { mutableStateOf(false) }
+    val kmSplits = remember(workout.id, routeEntities) {
+        GeoMath.kmSplitsSeconds(routeEntities)
+    }
+    val effortRows: List<Pair<RunRecords.Effort, Double>> = remember(
+        workout.id,
+        workout.distanceMeters,
+        workout.mode,
+        routeEntities,
+    ) {
+        if (workout.mode == "run") {
+            RunRecords.effortsOf(
+                RunRecords.RunInput(workout.id, workout.distanceMeters, routeEntities),
+            ).millisByEffort.map { it.key to it.value }
+        } else {
+            emptyList()
+        }
+    }
 
     // Route replay: the line draws itself point by point with the now-dot
     // at its head; pausable and cancelable.
@@ -1356,6 +1382,156 @@ fun WorkoutDetailContent(
             }
         }
 
+        Spacer(Modifier.height(10.dp))
+        val selectedShoe = shoes.firstOrNull { it.id == workout.gearId }
+        RutaCard(
+            modifier = Modifier.fillMaxWidth(),
+            onClick = {
+                haptics(RutaHaptic.Light)
+                gearDialogOpen = true
+            },
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RutaIcon(
+                    key = RutaIconKey.Footsteps,
+                    contentDescription = null,
+                    size = 19.dp,
+                    tint = tokens.muted,
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.gear_label),
+                        style = RutaType.small,
+                        color = tokens.muted,
+                    )
+                    Text(
+                        text = selectedShoe?.name ?: stringResource(R.string.gear_none),
+                        style = RutaType.body.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (selectedShoe == null) tokens.muted else tokens.ink,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                RutaIcon(
+                    key = RutaIconKey.Chev,
+                    contentDescription = null,
+                    size = 16.dp,
+                    tint = tokens.muted,
+                )
+            }
+        }
+
+        if (kmSplits.isNotEmpty()) {
+            Spacer(Modifier.height(20.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = stringResource(R.string.history_detail_splits),
+                    style = RutaType.heading,
+                    color = tokens.ink,
+                )
+                Text(
+                    text = stringResource(R.string.finish_per_km).uppercase(locale),
+                    style = RutaType.label,
+                    color = tokens.muted,
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            RutaCard(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                    val fast = kmSplits.minOrNull() ?: 0L
+                    val slow = kmSplits.maxOrNull() ?: fast
+                    kmSplits.forEachIndexed { index, seconds ->
+                        val isFast = seconds == fast
+                        val fill = if (slow == fast) {
+                            1f
+                        } else {
+                            (fast.toFloat() / seconds.coerceAtLeast(1L)).coerceIn(0.2f, 1f)
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 30.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = (index + 1).toString(),
+                                style = rutaDataStyle(12f),
+                                color = tokens.muted,
+                                maxLines = 1,
+                                modifier = Modifier.widthIn(min = 20.dp),
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(10.dp)
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(tokens.surface2),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(fill)
+                                        .height(10.dp)
+                                        .clip(RoundedCornerShape(5.dp))
+                                        .background(
+                                            if (isFast) {
+                                                tokens.green
+                                            } else {
+                                                tokens.ink.copy(alpha = 0.30f)
+                                            },
+                                        ),
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                text = formatSplitPace(seconds),
+                                fontFamily = JetBrainsMono,
+                                fontWeight = if (isFast) FontWeight.SemiBold else FontWeight.Medium,
+                                fontSize = 13.sp,
+                                lineHeight = 16.sp,
+                                color = if (isFast) tokens.greenText else tokens.ink,
+                                maxLines = 1,
+                                textAlign = TextAlign.End,
+                                modifier = Modifier.widthIn(min = 68.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (effortRows.isNotEmpty()) {
+            Spacer(Modifier.height(20.dp))
+            Text(
+                text = stringResource(R.string.history_detail_best_efforts),
+                style = RutaType.heading,
+                color = tokens.ink,
+            )
+            Spacer(Modifier.height(10.dp))
+            RutaCard(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                    effortRows.forEachIndexed { index, (effort, millis) ->
+                        DetailRow(
+                            label = stringResource(effortLabelRes(effort)),
+                            value = RunRecords.formatClock((millis / 1000.0).roundToLong()),
+                            last = index == effortRows.lastIndex,
+                        )
+                    }
+                }
+            }
+        }
+
         if (breakMarkers.isNotEmpty()) {
             Spacer(Modifier.height(20.dp))
             Text(
@@ -1441,6 +1617,33 @@ fun WorkoutDetailContent(
             }
         }
     }
+
+    if (gearDialogOpen) {
+        GearPickerDialog(
+            shoes = shoes,
+            selectedId = workout.gearId,
+            onSelect = { gearId ->
+                gearDialogOpen = false
+                haptics(RutaHaptic.Light)
+                onGearSelect(gearId)
+            },
+            onDismiss = { gearDialogOpen = false },
+        )
+    }
+}
+
+private fun effortLabelRes(effort: RunRecords.Effort): Int = when (effort) {
+    RunRecords.Effort.ONE_KM -> R.string.effort_one_km
+    RunRecords.Effort.ONE_MILE -> R.string.effort_one_mile
+    RunRecords.Effort.FIVE_KM -> R.string.effort_five_km
+    RunRecords.Effort.TEN_KM -> R.string.effort_ten_km
+    RunRecords.Effort.HALF_MARATHON -> R.string.effort_half_marathon
+    RunRecords.Effort.MARATHON -> R.string.effort_marathon
+}
+
+private fun formatSplitPace(seconds: Long): String {
+    val total = seconds.coerceAtLeast(0L)
+    return "${total / 60}′${(total % 60).toString().padStart(2, '0')}″"
 }
 
 @Composable

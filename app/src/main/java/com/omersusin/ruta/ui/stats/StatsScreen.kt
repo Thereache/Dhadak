@@ -64,6 +64,9 @@ import com.omersusin.ruta.data.Achievements
 import com.omersusin.ruta.data.Journeys
 import com.omersusin.ruta.data.MonthlyChallenge
 import com.omersusin.ruta.data.StatsSnapshot
+import com.omersusin.ruta.data.WeeklyDistanceGoal
+import com.omersusin.ruta.data.WeeklyGoalProgress
+import com.omersusin.ruta.data.db.WorkoutEntity
 import com.omersusin.ruta.ui.components.RutaCard
 import com.omersusin.ruta.ui.components.RutaDeltaPill
 import com.omersusin.ruta.ui.components.RutaHaptic
@@ -133,6 +136,8 @@ fun StatsContent(
     onAiConsent: () -> Unit = {},
     onOpenAiSettingsClick: () -> Unit = {},
     modeCounts: Map<String, Int> = emptyMap(),
+    weeklyGoalKm: Float = 0f,
+    finishedWorkouts: List<WorkoutEntity> = emptyList(),
     navBar: (@Composable () -> Unit)? = null,
 ) {
     val tokens = RutaThemeTokens.extended
@@ -153,6 +158,9 @@ fun StatsContent(
     val resources = LocalResources.current
     val today = LocalDate.now()
     val todayEpochDay = today.toEpochDay()
+    val weeklyGoalProgress = remember(finishedWorkouts, todayEpochDay, weeklyGoalKm) {
+        WeeklyDistanceGoal.progress(finishedWorkouts, todayEpochDay, weeklyGoalKm)
+    }
     var period by remember { mutableStateOf(StatsPeriod.MONTH) }
     var selectedEpochDay by remember { mutableLongStateOf(todayEpochDay) }
     var showAiConsent by remember { mutableStateOf(false) }
@@ -620,6 +628,14 @@ fun StatsContent(
                     style = RutaType.small,
                     color = tokens.muted,
                 )
+
+                // Weekly run distance goal (hidden when turned off).
+                if (weeklyGoalProgress.isEnabled) {
+                    WeeklyGoalSection(
+                        progress = weeklyGoalProgress,
+                        fmtDistanceKm = ::fmtDistanceKm,
+                    )
+                }
 
                 // Run best efforts (only once a run exists).
                 snapshot?.runRecords?.let { runRecords ->
@@ -1843,6 +1859,81 @@ private fun ModeRow(
             modifier = Modifier.widthIn(min = 22.dp),
             textAlign = TextAlign.End,
         )
+    }
+}
+
+@Composable
+private fun WeeklyGoalSection(
+    progress: WeeklyGoalProgress,
+    fmtDistanceKm: (Double) -> String,
+) {
+    val tokens = RutaThemeTokens.extended
+    val percent = (progress.fraction * 100).toInt().coerceIn(0, 100)
+    SectionHeader(
+        title = stringResource(R.string.stats_weekly_goal),
+        trailing = stringResource(R.string.stats_weekly_goal_range),
+    )
+    RutaCard(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = fmtDistanceKm(progress.distanceMeters / 1000.0),
+                        style = rutaDataStyle(24f),
+                        color = tokens.ink,
+                        maxLines = 1,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = stringResource(
+                            R.string.stats_weekly_goal_of,
+                            fmtDistanceKm(progress.goalMeters / 1000.0),
+                        ),
+                        style = RutaType.small,
+                        color = tokens.muted,
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = stringResource(R.string.home_percent, percent),
+                    style = rutaDataStyle(16f),
+                    color = tokens.ink,
+                    maxLines = 1,
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(8.dp)
+                    .clip(RoundedCornerShape(percent = 50))
+                    .background(tokens.line),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(progress.fraction)
+                        .height(8.dp)
+                        .clip(RoundedCornerShape(percent = 50))
+                        .background(if (progress.isReached) tokens.green else tokens.ink),
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = if (progress.isReached) {
+                    stringResource(R.string.stats_weekly_goal_reached)
+                } else {
+                    stringResource(
+                        R.string.stats_weekly_goal_remaining,
+                        fmtDistanceKm(progress.remainingMeters / 1000.0),
+                    )
+                },
+                style = RutaType.small,
+                color = if (progress.isReached) tokens.greenText else tokens.muted,
+            )
+        }
     }
 }
 

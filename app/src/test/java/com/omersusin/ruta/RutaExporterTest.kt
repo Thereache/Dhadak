@@ -7,6 +7,7 @@ import com.omersusin.ruta.data.db.WorkoutEntity
 import com.omersusin.ruta.data.export.BackupWorkout
 import com.omersusin.ruta.data.export.RutaExporter
 import java.time.LocalDate
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -106,6 +107,60 @@ class RutaExporterTest {
         assertEquals("41.0082", parsed.workouts[0].points[0].latitude.toString().take(7))
         assertEquals("seaside", parsed.workouts[0].markers[0].note)
         assertNull(parsed.workouts[0].markers[0].photoPath)
+    }
+
+    @Test
+    fun backupJsonRoundTripsGearId() {
+        val json = RutaExporter.backupJson(
+            days = emptyList(),
+            workouts = listOf(
+                BackupWorkout(workout.copy(mode = "run", gearId = "shoe-123"), points, markers),
+            ),
+            exportedAtMillis = 999L,
+        )
+        val parsed = RutaExporter.parseBackupJson(json)
+        assertEquals("shoe-123", parsed.workouts[0].workout.gearId)
+    }
+
+    @Test
+    fun backupJsonKeepsNullGearIdForUnassignedRuns() {
+        val json = RutaExporter.backupJson(
+            days = emptyList(),
+            workouts = listOf(BackupWorkout(workout.copy(mode = "run"), points, markers)),
+            exportedAtMillis = 999L,
+        )
+        assertNull(RutaExporter.parseBackupJson(json).workouts[0].workout.gearId)
+    }
+
+    @Test
+    fun legacyBackupWithoutGearIdParsesWithNull() {
+        val json = RutaExporter.backupJson(
+            days = emptyList(),
+            workouts = listOf(
+                BackupWorkout(workout.copy(mode = "run", gearId = "shoe-123"), points, markers),
+            ),
+            exportedAtMillis = 999L,
+        )
+        // Simulate a v1 backup written before the optional gearId field existed.
+        val root = JSONObject(json)
+        val legacyWorkout = root.getJSONArray("workouts").getJSONObject(0)
+        legacyWorkout.remove("gearId")
+        assertTrue(!legacyWorkout.has("gearId"))
+        val parsed = RutaExporter.parseBackupJson(root.toString())
+        assertNull(parsed.workouts[0].workout.gearId)
+        assertEquals(4200.0, parsed.workouts[0].workout.distanceMeters, 0.001)
+    }
+
+    @Test
+    fun blankGearIdParsesAsNull() {
+        val json = RutaExporter.backupJson(
+            days = emptyList(),
+            workouts = listOf(
+                BackupWorkout(workout.copy(mode = "run", gearId = "   "), points, markers),
+            ),
+            exportedAtMillis = 999L,
+        )
+        assertNull(RutaExporter.parseBackupJson(json).workouts[0].workout.gearId)
     }
 
     @Test(expected = IllegalArgumentException::class)

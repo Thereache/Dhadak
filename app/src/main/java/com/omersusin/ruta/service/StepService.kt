@@ -33,6 +33,10 @@ import com.omersusin.ruta.R
 import com.omersusin.ruta.RutaApp
 import com.omersusin.ruta.data.AutoResumeDetector
 import com.omersusin.ruta.data.GeoMath
+import com.omersusin.ruta.data.IntervalEngine
+import com.omersusin.ruta.data.IntervalPhase
+import com.omersusin.ruta.data.IntervalPlan
+import com.omersusin.ruta.data.IntervalSnapshot
 import com.omersusin.ruta.data.StationaryTracker
 import com.omersusin.ruta.ui.widget.RutaWidgetUpdater
 import java.net.HttpURLConnection
@@ -70,6 +74,8 @@ data class LiveWorkoutState(
     val humidityPercent: Int? = null,
     /** Mode of the current workout: "run", or a legacy walk/dog/indoor/wheelchair. */
     val mode: String = "run",
+    /** Active or most recent interval plan snapshot, null when intervals are off. */
+    val interval: IntervalSnapshot? = null,
 )
 
 /**
@@ -155,6 +161,11 @@ class StepService : Service(), SensorEventListener {
     private var workoutTemperatureC: Float? = null
     private var workoutHumidityPercent: Int? = null
     private var workoutWindKph: Float? = null
+
+    // Interval session attached to the current workout (null when off).
+    private var intervalEngine: IntervalEngine? = null
+    private var lastIntervalPhase: IntervalPhase? = null
+    private var lastIntervalRound: Int = -1
 
     private val locationListener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
@@ -271,7 +282,12 @@ class StepService : Service(), SensorEventListener {
     private val elapsedTicker = object : Runnable {
         override fun run() {
             if (recordingWorkoutId != null) {
+                val phaseChanged = advanceInterval(System.currentTimeMillis())
                 publishLiveState()
+                if (phaseChanged) {
+                    lastNotifUpdateAtMillis = 0L
+                    maybeUpdateNotification()
+                }
                 handler.postDelayed(this, 1000L)
             }
         }
@@ -320,6 +336,8 @@ class StepService : Service(), SensorEventListener {
             ACTION_START_WORKOUT -> startWorkoutRecording(intent)
             ACTION_PAUSE_WORKOUT -> pauseWorkoutRecording()
             ACTION_RESUME_WORKOUT -> resumeWorkoutRecording()
+            ACTION_START_INTERVALS -> startIntervals(intent)
+            ACTION_STOP_INTERVALS -> stopIntervals()
             ACTION_STOP_WORKOUT -> {
                 // Notification "Finish" lands here too: persist the finish
                 // (unless the UI already finished it) before resetting.
@@ -433,12 +451,82 @@ class StepService : Service(), SensorEventListener {
         }
     }
 
+    /** Interval cues belong to the interval session, so they ignore the general voice-cue switch. */
+    private fun speakInterval(text: String) {
+        val engine = tts ?: return
+        if (!ttsReady) return
+        try {
+            engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "ruta-interval-cue")
+        } catch (e: Exception) {
+            // Voice cues are best-effort; never disturb recording.
+        }
+    }
+
+    private fun intervalClockSeconds(nowMillis: Long): Long =
+        if (autoPauseEnabled) movingSecondsNow(nowMillis) else elapsedSecondsNow(nowMillis)
+
+    private fun startIntervals(intent: Intent) {
+        if (recordingWorkoutId == null) return
+        val plan = IntervalPlan.custom(
+            workSeconds = intent.getIntExtra(EXTRA_INTERVAL_WORK, 60),
+            restSeconds = intent.getIntExtra(EXTRA_INTERVAL_REST, 60),
+            rounds = intent.getIntExtra(EXTRA_INTERVAL_ROUNDS, 8),
+        )
+        val engine = IntervalEngine(plan)
+        val now = System.currentTimeMillis()
+        engine.start(intervalClockSeconds(now))
+        intervalEngine = engine
+        lastIntervalPhase = null
+        lastIntervalRound = -1
+        advanceInterval(now)
+        publishLiveState()
+        lastNotifUpdateAtMillis = 0L
+        maybeUpdateNotification()
+    }
+
+    private fun stopIntervals() {
+        if (intervalEngine == null) return
+        intervalEngine = null
+        lastIntervalPhase = null
+        lastIntervalRound = -1
+        publishLiveState()
+        lastNotifUpdateAtMillis = 0L
+        maybeUpdateNotification()
+    }
+
+    /**
+     * Announces each new phase or round once, even when ticks arrive late.
+     * Returns true when the displayed phase or round changed.
+     */
+    private fun advanceInterval(nowMillis: Long): Boolean {
+        val engine = intervalEngine ?: return false
+        val snapshot = engine.snapshotAt(intervalClockSeconds(nowMillis)) ?: return false
+        if (snapshot.phase == lastIntervalPhase && snapshot.round == lastIntervalRound) return false
+        lastIntervalPhase = snapshot.phase
+        lastIntervalRound = snapshot.round
+        when (snapshot.phase) {
+            IntervalPhase.WORK -> speakInterval(
+                "Round ${snapshot.round} of ${snapshot.plan.rounds}. Run " +
+                    spokenDuration(snapshot.plan.workSeconds.toLong()) + ".",
+            )
+            IntervalPhase.REST -> speakInterval(
+                "Rest " + spokenDuration(snapshot.plan.restSeconds.toLong()) + ".",
+            )
+            IntervalPhase.DONE -> speakInterval("Intervals complete.")
+        }
+        return true
+    }
+
     private fun spokenDuration(totalSeconds: Long): String {
         val minutes = totalSeconds / 60
         val seconds = totalSeconds % 60
         val minutesText = if (minutes == 1L) "1 minute" else "$minutes minutes"
         val secondsText = if (seconds == 1L) "1 second" else "$seconds seconds"
-        return if (minutes > 0) "$minutesText $secondsText" else secondsText
+        return when {
+            minutes > 0 && seconds > 0 -> "$minutesText $secondsText"
+            minutes > 0 -> minutesText
+            else -> secondsText
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -741,6 +829,9 @@ class StepService : Service(), SensorEventListener {
         workoutTemperatureC = null
         workoutHumidityPercent = null
         workoutWindKph = null
+        intervalEngine = null
+        lastIntervalPhase = null
+        lastIntervalRound = -1
         stepWindow.clear()
         lastAccuracyMeters = null
         lastFixLatitude = null
@@ -809,6 +900,9 @@ class StepService : Service(), SensorEventListener {
         workoutTemperatureC = null
         workoutHumidityPercent = null
         workoutWindKph = null
+        intervalEngine = null
+        lastIntervalPhase = null
+        lastIntervalRound = -1
         stepWindow.clear()
         breakDropInFlight = false
         lastAccuracyMeters = null
@@ -860,6 +954,7 @@ class StepService : Service(), SensorEventListener {
             temperatureC = workoutTemperatureC,
             humidityPercent = workoutHumidityPercent,
             mode = workoutMode,
+            interval = intervalEngine?.snapshotAt(intervalClockSeconds(now)),
         )
     }
 
@@ -949,7 +1044,14 @@ class StepService : Service(), SensorEventListener {
                 } else {
                     elapsedSecondsNow(System.currentTimeMillis())
                 }
-                "$km km · ${formatClock(secs)} · ${numberFormat.format(workoutSteps)} steps"
+                val summary = "$km km · ${formatClock(secs)} · ${numberFormat.format(workoutSteps)} steps"
+                val interval = liveState.value.interval?.takeIf { !it.isComplete }
+                val intervalText = when (interval?.phase) {
+                    IntervalPhase.WORK -> "Run ${formatClock(interval.remainingSeconds)}"
+                    IntervalPhase.REST -> "Rest ${formatClock(interval.remainingSeconds)}"
+                    else -> null
+                }
+                if (intervalText != null) "$intervalText · $summary" else summary
             }
             else -> "${numberFormat.format(todayStepsForNotification)} steps counted today"
         }
@@ -1027,12 +1129,17 @@ class StepService : Service(), SensorEventListener {
         const val ACTION_PAUSE_WORKOUT = "com.omersusin.ruta.action.PAUSE_WORKOUT"
         const val ACTION_RESUME_WORKOUT = "com.omersusin.ruta.action.RESUME_WORKOUT"
         const val ACTION_STOP_WORKOUT = "com.omersusin.ruta.action.STOP_WORKOUT"
+        const val ACTION_START_INTERVALS = "com.omersusin.ruta.action.START_INTERVALS"
+        const val ACTION_STOP_INTERVALS = "com.omersusin.ruta.action.STOP_INTERVALS"
         const val ACTION_STOP_SERVICE = "com.omersusin.ruta.action.STOP_SERVICE"
         const val ACTION_MIDNIGHT_RESET = "com.omersusin.ruta.action.MIDNIGHT_RESET"
         const val MIDNIGHT_REQUEST_CODE = 3103
         private const val EXTRA_WORKOUT_ID = "workoutId"
         private const val EXTRA_STARTED_AT = "startedAtMillis"
         private const val EXTRA_MODE = "workoutMode"
+        private const val EXTRA_INTERVAL_WORK = "intervalWorkSeconds"
+        private const val EXTRA_INTERVAL_REST = "intervalRestSeconds"
+        private const val EXTRA_INTERVAL_ROUNDS = "intervalRounds"
 
         /** Shared with the UI (same process by design). */
         val liveState = MutableStateFlow(LiveWorkoutState())
@@ -1070,6 +1177,28 @@ class StepService : Service(), SensorEventListener {
         fun resumeWorkout(context: Context) {
             context.startService(
                 Intent(context, StepService::class.java).setAction(ACTION_RESUME_WORKOUT),
+            )
+        }
+
+        fun startIntervals(
+            context: Context,
+            workSeconds: Int,
+            restSeconds: Int,
+            rounds: Int,
+        ) {
+            val plan = IntervalPlan.custom(workSeconds, restSeconds, rounds)
+            context.startService(
+                Intent(context, StepService::class.java)
+                    .setAction(ACTION_START_INTERVALS)
+                    .putExtra(EXTRA_INTERVAL_WORK, plan.workSeconds)
+                    .putExtra(EXTRA_INTERVAL_REST, plan.restSeconds)
+                    .putExtra(EXTRA_INTERVAL_ROUNDS, plan.rounds),
+            )
+        }
+
+        fun stopIntervals(context: Context) {
+            context.startService(
+                Intent(context, StepService::class.java).setAction(ACTION_STOP_INTERVALS),
             )
         }
 

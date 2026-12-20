@@ -31,6 +31,8 @@ data class WorkoutEntity(
     val title: String? = null,
     /** One line journal note for the finished walk. */
     val note: String? = null,
+    /** Shoe id assigned to this run; null when no shoe is selected. */
+    val gearId: String? = null,
 )
 
 /**

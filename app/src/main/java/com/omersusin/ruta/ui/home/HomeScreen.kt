@@ -84,7 +84,7 @@ private const val STEPS_PER_MINUTE = 117.0
 /**
  * Home, the ledger (v5 pattern A): map on top, rounded sheet overlapping it
  * by 28dp, one hero step number, the 51 tick goal ruler, trio card, week
- * strip and the start action with the mode selector. Nav stays in the sheet.
+ * strip and the start action. Nav stays in the sheet.
  */
 @Composable
 fun HomeContent(
@@ -98,8 +98,6 @@ fun HomeContent(
     breakPoints: List<LatLng>,
     markerPoints: List<LatLng>,
     isRecording: Boolean,
-    selectedWalkMode: String,
-    onWalkModeSelected: (String) -> Unit,
     onSettingsClick: () -> Unit,
     onStartWalkClick: () -> Unit,
     onOpenHistory: () -> Unit,
@@ -186,12 +184,6 @@ fun HomeContent(
         weatherC = fetchTemperatureC(lat, lon) ?: weatherC
     }
 
-    // Run-only app: the workout mode is always "run". MainActivity still owns
-    // the mode state and its default is the legacy "walk", so set it from
-    // here until that state goes away with the Home rewrite.
-    LaunchedEffect(Unit) {
-        if (selectedWalkMode != "run") onWalkModeSelected("run")
-    }
     val dateText = dateFormat.format(LocalDate.ofEpochDay(todayEpochDay))
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {

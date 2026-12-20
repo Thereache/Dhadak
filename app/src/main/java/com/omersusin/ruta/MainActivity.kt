@@ -1247,9 +1247,7 @@ private fun RutaRoot(
         )
     }
 
-    var walkMode by remember { mutableStateOf("walk") }
-
-    fun startWorkout(mode: String = "walk") {
+    fun startWorkout(mode: String = "run") {
         if (!hasActivityPermission || !hasLocationPermission) {
             Toast.makeText(
                 context,
@@ -1308,6 +1306,7 @@ private fun RutaRoot(
                 title = workout?.title,
                 note = workout?.note,
                 mode = workout?.mode ?: snapshot.mode,
+                gearId = workout?.gearId,
             )
             StepService.stopWorkout(context)
             finishSummary = summary
@@ -1437,14 +1436,12 @@ private fun RutaRoot(
                 breakPoints = latestBreakPoints,
                 markerPoints = latestMarkerPoints,
                 isRecording = liveState.isRecording,
-                selectedWalkMode = walkMode,
-                onWalkModeSelected = { walkMode = it },
                 onSettingsClick = { screen = RutaScreen.SETTINGS },
                 onStartWalkClick = {
                     if (liveState.isRecording) {
                         screen = RutaScreen.LIVE
                     } else {
-                        startWorkout(walkMode)
+                        startWorkout()
                     }
                 },
                 onOpenHistory = { screen = RutaScreen.HISTORY },
@@ -1506,6 +1503,15 @@ private fun RutaRoot(
             onMusicNextClick = { NowPlayingListenerService.skipToNext() },
             nowPlaying = nowPlaying,
             showNowPlaying = settings.showNowPlaying && nowPlayingAccessGranted,
+            onStartIntervals = { plan ->
+                StepService.startIntervals(
+                    context,
+                    plan.workSeconds,
+                    plan.restSeconds,
+                    plan.rounds,
+                )
+            },
+            onStopIntervals = { StepService.stopIntervals(context) },
             )
         }
 
@@ -1555,6 +1561,16 @@ private fun RutaRoot(
                     },
                     onAddPhoto = { launchFinishPhotoCapture() },
                     onShare = { shareFinish(summary) },
+                    shoes = settings.shoes,
+                    onGearSelect = { gearId ->
+                        val current = finishSummary
+                        finishSummary = current?.copy(gearId = gearId)
+                        if (current != null) {
+                            scope.launch {
+                                workoutRepository.setWorkoutGear(current.workoutId, gearId)
+                            }
+                        }
+                    },
                 )
             }
         }
@@ -1599,7 +1615,7 @@ private fun RutaRoot(
                     selectedWorkoutId = workoutId
                     screen = RutaScreen.WORKOUT_DETAIL
                 },
-                onStartWalkClick = { startWorkout(walkMode) },
+                onStartWalkClick = { startWorkout() },
                 navBar = {
                     RutaNavBar(
                         selected = RutaDestination.History,
@@ -1635,6 +1651,11 @@ private fun RutaRoot(
                     onBackClick = { screen = RutaScreen.HISTORY },
                     onExportGpxClick = { exportGpx() },
                     onExportKmlClick = { exportKml() },
+                    routeEntities = detailRouteEntities,
+                    shoes = settings.shoes,
+                    onGearSelect = { gearId ->
+                        scope.launch { workoutRepository.setWorkoutGear(workout.id, gearId) }
+                    },
                 )
             }
         }
@@ -1703,6 +1724,8 @@ private fun RutaRoot(
                 }
             },
             modeCounts = finishedWorkouts.groupingBy { it.mode }.eachCount(),
+            weeklyGoalKm = settings.weeklyGoalKm,
+            finishedWorkouts = finishedWorkouts,
             navBar = {
                 RutaNavBar(
                     selected = RutaDestination.Stats,
@@ -1727,6 +1750,24 @@ private fun RutaRoot(
             settings = settings,
             onBackClick = { screen = RutaScreen.HOME },
             onGoalChange = { goal -> scope.launch { settingsRepository.setGoalSteps(goal) } },
+            onWeeklyGoalChange = { km ->
+                scope.launch { settingsRepository.setWeeklyGoalKm(km) }
+            },
+            finishedWorkouts = finishedWorkouts,
+            onAddShoe = { name, startingKm, limitKm ->
+                scope.launch {
+                    settingsRepository.addShoe(name, startingKm, limitKm)
+                }
+            },
+            onUpdateShoe = { shoe ->
+                scope.launch { settingsRepository.updateShoe(shoe) }
+            },
+            onRemoveShoe = { shoeId ->
+                scope.launch {
+                    settingsRepository.removeShoe(shoeId)
+                    workoutRepository.clearGearAssignments(shoeId)
+                }
+            },
             onUseKmChange = { useKm -> scope.launch { settingsRepository.setUseKm(useKm) } },
             onStrideChange = { stride ->
                 scope.launch { settingsRepository.setStrideMeters(stride) }

@@ -5,8 +5,7 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-// TODO(db): turn exportSchema on and commit schema JSONs before the first
-// public release (backup/restore and upgrades depend on disciplined versions).
+// Schema JSONs are exported to app/schemas and committed with every version.
 @Database(
     entities = [
         DailyStepsEntity::class,
@@ -16,8 +15,8 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         RoutePointEntity::class,
         BreakMarkerEntity::class,
     ],
-    version = 7,
-    exportSchema = false,
+    version = 8,
+    exportSchema = true,
 )
 abstract class RutaDatabase : RoomDatabase() {
     abstract fun dailyStepsDao(): DailyStepsDao
@@ -86,6 +85,13 @@ abstract class RutaDatabase : RoomDatabase() {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE `workouts` ADD COLUMN `title` TEXT")
                 db.execSQL("ALTER TABLE `workouts` ADD COLUMN `note` TEXT")
+            }
+        }
+
+        /** v7 -> v8: optional shoe assignment; existing runs keep null gearId. */
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `workouts` ADD COLUMN `gearId` TEXT")
             }
         }
 

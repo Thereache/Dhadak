@@ -57,6 +57,12 @@ interface WorkoutDao {
     )
     suspend fun updateWorkoutJournal(workoutId: Long, title: String?, note: String?)
 
+    @Query("UPDATE workouts SET gearId = :gearId WHERE id = :workoutId")
+    suspend fun setWorkoutGear(workoutId: Long, gearId: String?)
+
+    @Query("UPDATE workouts SET gearId = NULL WHERE gearId = :gearId")
+    suspend fun clearGearAssignments(gearId: String)
+
     @Query("SELECT * FROM workouts WHERE id = :workoutId")
     suspend fun getWorkoutOnce(workoutId: Long): WorkoutEntity?
 

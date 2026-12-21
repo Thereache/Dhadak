@@ -76,39 +76,22 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Check signing secret present
+      - name: Check signing secrets present
         id: signing
         env:
           RELEASE_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
-          if [ -n "$RELEASE_KEYSTORE_B64" ]; then
+          if [ -n "$RELEASE_KEYSTORE_B64" ] && [ -n "$RELEASE_STORE_PASSWORD" ] && [ -n "$RELEASE_KEY_PASSWORD" ]; then
             echo "present=true" >> "$GITHUB_OUTPUT"
           else
             echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Skipping signed release APK build — set RELEASE_KEYSTORE_B64, RELEASE_STORE_PASSWORD, and RELEASE_KEY_PASSWORD secrets (key alias must be 'upload')."
           fi
 
       - name: Build debug and run unit tests
         run: ./gradlew :app:assembleDebug :app:testDebugUnitTest --stacktrace
-
-      - name: Decode release keystore
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.signing.outputs.present == 'true'
-        env:
-          RELEASE_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
-        run: echo "$RELEASE_KEYSTORE_B64" | base64 -d > "$GITHUB_WORKSPACE/my-upload-key.jks"
-
-      - name: Build signed release
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.signing.outputs.present == 'true'
-        env:
-          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
-          STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
-        run: ./gradlew :app:assembleRelease --stacktrace
-
-      - name: Verify release signature
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.signing.outputs.present == 'true'
-        run: |
-          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | head -1)
-          "$APKSIGNER" verify --print-certs app/build/outputs/apk/release/app-release.apk | sed 's/^Signer.*DN: /Signer DN: /' | head -5
 
       - name: Upload debug APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -116,8 +99,71 @@ jobs:
           name: dhadak-debug-apk
           path: app/build/outputs/apk/debug/*.apk
 
+      - name: Decode release keystore
+        if: github.event_name != 'pull_request' && steps.signing.outputs.present == 'true'
+        env:
+          RELEASE_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
+          STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+        run: |
+          KS="$GITHUB_WORKSPACE/my-upload-key.jks"
+          printf '%s' "$RELEASE_KEYSTORE_B64" | tr -d '[:space:]' | base64 -d > "$KS"
+          test -s "$KS"
+
+          # Gradle expects keyAlias = "upload". If the keystore uses a different alias,
+          # rename it on this temporary CI copy only (preserves the exact key & certificate).
+          SRC_ALIAS=$(printf '%s' "$RELEASE_KEY_ALIAS" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+          if [ -z "$SRC_ALIAS" ]; then
+            if keytool -list -keystore "$KS" -storepass "$STORE_PASSWORD" -alias upload >/dev/null 2>&1; then
+              SRC_ALIAS="upload"
+            else
+              SRC_ALIAS=$(keytool -list -keystore "$KS" -storepass "$STORE_PASSWORD" \
+                | awk -F, '/PrivateKeyEntry/ { print $1; exit }' \
+                | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+            fi
+          fi
+
+          if [ -z "$SRC_ALIAS" ]; then
+            echo "::error::No PrivateKeyEntry found in keystore. Verify RELEASE_KEYSTORE_B64 and RELEASE_STORE_PASSWORD."
+            exit 1
+          fi
+
+          if [ "$SRC_ALIAS" != "upload" ]; then
+            echo "Detected key alias '$SRC_ALIAS' — mapping to 'upload' on temporary CI keystore copy."
+            keytool -changealias \
+              -keystore "$KS" \
+              -storepass "$STORE_PASSWORD" \
+              -keypass "$KEY_PASSWORD" \
+              -alias "$SRC_ALIAS" \
+              -destalias upload \
+              || keytool -changealias \
+                -keystore "$KS" \
+                -storepass "$STORE_PASSWORD" \
+                -alias "$SRC_ALIAS" \
+                -destalias upload
+          else
+            echo "Using key alias 'upload'."
+          fi
+
+          keytool -list -keystore "$KS" -storepass "$STORE_PASSWORD" -alias upload >/dev/null
+
+      - name: Build signed release
+        if: github.event_name != 'pull_request' && steps.signing.outputs.present == 'true'
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
+          STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: ./gradlew :app:assembleRelease --stacktrace
+
+      - name: Verify release signature
+        if: github.event_name != 'pull_request' && steps.signing.outputs.present == 'true'
+        run: |
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | head -1)
+          "$APKSIGNER" verify --print-certs app/build/outputs/apk/release/app-release.apk | sed 's/^Signer.*DN: /Signer DN: /' | head -5
+
       - name: Upload release APK
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.signing.outputs.present == 'true'
+        if: github.event_name != 'pull_request' && steps.signing.outputs.present == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dhadak-release-apk

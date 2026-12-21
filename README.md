@@ -109,10 +109,11 @@ app/src/main/
 - Runs on `ubuntu-24.04` with Temurin **JDK 21** and pinned action commit SHAs.
 - Installs Android SDK `platforms;android-37.0` and `build-tools;37.0.0` via manual command-line tools download with SHA-1 verification.
 - Builds the debug APK, runs unit tests, runs lint (printing SARIF errors on failure), and uploads artifacts.
-- Supports optional signed release APK builds via `workflow_dispatch` on `main` when these GitHub repository secrets are set:
+- Supports signed release APK builds on `push` to `main`/`master`, version tags (`v*`), and manual `workflow_dispatch` when these GitHub repository secrets are set:
   - `RELEASE_KEYSTORE_B64` (base64-encoded `.jks` keystore)
   - `RELEASE_STORE_PASSWORD`
   - `RELEASE_KEY_PASSWORD`
+  - `RELEASE_KEY_ALIAS` (optional if alias is already `upload`; automatically mapped in CI)
 
 ---
 

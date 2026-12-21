@@ -61,6 +61,13 @@ enum class TrackingStatus {
     AUTO_PAUSED
 }
 
+enum class GpsSignalQuality {
+    SEARCHING,
+    STRONG,
+    FAIR,
+    WEAK
+}
+
 data class LiveTrackingState(
     val status: TrackingStatus = TrackingStatus.IDLE,
     val sport: SportType = SportType.RUN,
@@ -71,6 +78,8 @@ data class LiveTrackingState(
     val startTimeMs: Long = 0L,
     val elapsedMillis: Long = 0L,
     val movingMillis: Long = 0L,
+    val autoBreakMillis: Long = 0L,
+    val breakCount: Int = 0,
     val distanceMeters: Double = 0.0,
     val elevationGainMeters: Double = 0.0,
     val elevationLossMeters: Double = 0.0,
@@ -78,6 +87,7 @@ data class LiveTrackingState(
     val maxSpeedMps: Double = 0.0,
     val gpsAccuracyMeters: Float? = null,
     val isGpsLocked: Boolean = false,
+    val isGpsFallbackAccuracy: Boolean = false,
     val lastPoint: SimplePoint? = null,
     val trackPoints: List<SimplePoint> = emptyList(),
     val nextCueText: String? = null,
@@ -87,6 +97,17 @@ data class LiveTrackingState(
         get() = if (movingMillis > 1000L && distanceMeters > 0.0) {
             distanceMeters / (movingMillis / 1000.0)
         } else 0.0
+
+    val signalQuality: GpsSignalQuality
+        get() = when (val acc = gpsAccuracyMeters) {
+            null -> GpsSignalQuality.SEARCHING
+            else -> when {
+                !isGpsLocked -> GpsSignalQuality.WEAK
+                acc <= 10f -> GpsSignalQuality.STRONG
+                acc <= 25f -> GpsSignalQuality.FAIR
+                else -> GpsSignalQuality.WEAK
+            }
+        }
 }
 
 data class WeeklyBucket(

@@ -115,7 +115,7 @@ fun ProfileScreen(
                     Column {
                         Text(prefs.athleteName, style = MaterialTheme.typography.headlineMedium)
                         Text(
-                            "Local Offline Profile · Zero cloud sync",
+                            "No account · No cloud sync · No analytics",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -123,6 +123,36 @@ fun ProfileScreen(
                     IconButton(onClick = { showNameDialog = true }, modifier = Modifier.testTag("edit_athlete_name_button")) {
                         Icon(Icons.Default.Edit, contentDescription = "Edit athlete name")
                     }
+                }
+            }
+        }
+
+        // Ruta-style Privacy Guarantee
+        item {
+            Card(
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Private by Default", style = MaterialTheme.typography.titleSmall)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf("No account", "No cloud backup", "No ads", "No analytics", "HTTPS only").forEach { badge ->
+                            FilterChip(
+                                selected = true,
+                                onClick = {},
+                                enabled = false,
+                                label = { Text(badge, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                    Text(
+                        "All workouts, GPS tracks, splits, gear, and settings stay strictly on your device. Map tiles load from OpenFreeMap over HTTPS only when viewing uncached areas.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
@@ -286,8 +316,8 @@ fun ProfileScreen(
 
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Auto-Pause", style = MaterialTheme.typography.bodyLarge)
-                            Text("Pause automatically when stopped", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Auto-Pause & Auto-Resume", style = MaterialTheme.typography.bodyLarge)
+                            Text("Drops break markers after 20 s stopped; auto-resumes when moving 12 m+ away", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Switch(checked = prefs.autoPauseEnabled, onCheckedChange = { viewModel.setAutoPause(it) })
                     }
@@ -330,7 +360,7 @@ fun ProfileScreen(
 
                     HorizontalDivider()
 
-                    Text("GPS Accuracy Filter: ≤ ${prefs.minGpsAccuracyMeters.toInt()} m", style = MaterialTheme.typography.labelMedium)
+                    Text("GPS Accuracy Filter: ≤ ${prefs.minGpsAccuracyMeters.toInt()} m (65 m indoor fallback)", style = MaterialTheme.typography.labelMedium)
                     Slider(
                         value = prefs.minGpsAccuracyMeters,
                         onValueChange = { viewModel.setMinGpsAccuracy(it) },

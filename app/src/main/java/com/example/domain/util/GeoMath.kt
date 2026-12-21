@@ -71,6 +71,73 @@ object GeoMath {
         return gain to loss
     }
 
+    /**
+     * Display simplification (from Ruta): keep the first/last point and any point
+     * at least [minMoveMeters] from the last kept one so stationary GPS jitter
+     * does not draw scribbles on route previews. Stored points are never modified.
+     */
+    fun simplified(
+        points: List<SimplePoint>,
+        minMoveMeters: Double = 3.0
+    ): List<SimplePoint> {
+        if (points.size < 3) return points
+        val kept = mutableListOf(points.first())
+        for (index in 1 until points.size) {
+            val last = kept.last()
+            val point = points[index]
+            if (point.isPausedSegment ||
+                haversineMeters(last.latitude, last.longitude, point.latitude, point.longitude) >= minMoveMeters
+            ) {
+                kept += point
+            }
+        }
+        if (kept.last() != points.last()) kept += points.last()
+        return kept
+    }
+
+    /**
+     * Per-kilometre split durations (seconds) with linear crossing interpolation
+     * adapted from Ruta. Trailing partial kilometres produce no split.
+     */
+    fun kmSplitsSeconds(points: List<SimplePoint>): List<Long> {
+        if (points.size < 2) return emptyList()
+        val cumulative = ArrayList<Double>(points.size)
+        var total = 0.0
+        cumulative += 0.0
+        for (i in 1 until points.size) {
+            val prev = points[i - 1]
+            val curr = points[i]
+            if (!curr.isPausedSegment && !prev.isPausedSegment) {
+                total += haversineMeters(prev.latitude, prev.longitude, curr.latitude, curr.longitude)
+            }
+            cumulative += total
+        }
+        val fullKilometers = ((total + 0.01) / 1000.0).toInt()
+        if (fullKilometers < 1) return emptyList()
+        val splits = ArrayList<Long>(fullKilometers)
+        var previousSplitMillis = points.first().timestampMs
+        for (km in 1..fullKilometers) {
+            val target = km * 1000.0
+            var index = 1
+            while (index < cumulative.size && cumulative[index] < target - 0.01) index++
+            if (index >= cumulative.size) {
+                if (cumulative.last() < target - 0.01) break
+                val crossingMillis = points.last().timestampMs
+                splits += ((crossingMillis - previousSplitMillis) / 1000L).coerceAtLeast(0L)
+                previousSplitMillis = crossingMillis
+                continue
+            }
+            val segmentMeters = cumulative[index] - cumulative[index - 1]
+            val fraction = if (segmentMeters > 0.0) (target - cumulative[index - 1]) / segmentMeters else 0.0
+            val t0 = points[index - 1].timestampMs
+            val t1 = points[index].timestampMs
+            val crossingMillis = t0 + kotlin.math.round((t1 - t0) * fraction).toLong()
+            splits += ((crossingMillis - previousSplitMillis) / 1000L).coerceAtLeast(0L)
+            previousSplitMillis = crossingMillis
+        }
+        return splits
+    }
+
     fun encodePreviewPath(points: List<SimplePoint>, maxPoints: Int = 64): String {
         if (points.size < 2) return ""
         val step = (points.size.toDouble() / maxPoints.toDouble()).coerceAtLeast(1.0)

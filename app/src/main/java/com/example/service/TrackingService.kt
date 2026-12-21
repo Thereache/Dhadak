@@ -20,8 +20,10 @@ import com.example.domain.model.LiveTrackingState
 import com.example.domain.model.SimplePoint
 import com.example.domain.model.SportType
 import com.example.domain.model.TrackingStatus
+import com.example.domain.util.AutoResumeDetector
 import com.example.domain.util.Formatters
 import com.example.domain.util.GeoMath
+import com.example.domain.util.StationaryTracker
 import com.example.domain.util.WorkoutAnalyzer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -37,7 +39,14 @@ import kotlinx.coroutines.launch
 
 /**
  * Single source of truth for active GPS workout recording.
- * Runs as a location foreground service using native LocationManager (works offline & on AOSP/LineageOS).
+ * Runs as a location foreground service using native LocationManager (no Play Services required).
+ *
+ * GPS pipeline adapted from Ruta (com.omersusin.ruta.service.StepService):
+ * - Adaptive accuracy gate (user threshold default 25 m; relaxes to 65 m after 15 s without a fix)
+ * - Speed-based teleport rejection tuned per sport
+ * - Pacer-style StationaryTracker break detection with amber map markers
+ * - AutoResumeDetector that watches fixes during manual pause and resumes on sustained
+ *   movement >= 12 m away from the pause anchor
  */
 class TrackingService : Service(), LocationListener {
 
@@ -51,11 +60,25 @@ class TrackingService : Service(), LocationListener {
     private var prefsJob: Job? = null
     private var currentPrefs = UserPreferences()
 
+    private val stationaryTracker = StationaryTracker(minDurationMillis = 20_000L, maxSpeedMps = 0.5)
+    private val autoResumeDetector = AutoResumeDetector(
+        resumeSpeedMps = 0.5,
+        minDisplacementMeters = 12.0,
+        sustainedMillis = 3_000L
+    )
+
     private var lastTickTimeMs = 0L
     private var lastCueDistanceMeters = 0.0
     private var lastBandCueText = ""
-    private var lastMovingFixTimeMs = 0L
     private var lastAcceptedLocation: Location? = null
+    private var lastAcceptedPointAtMillis = 0L
+    private var lastFixLatitude: Double? = null
+    private var lastFixLongitude: Double? = null
+    private var lastFixTimeMillis = 0L
+    private var pauseAnchorLatitude: Double? = null
+    private var pauseAnchorLongitude: Double? = null
+    private var openAutoBreakStartedAtMillis: Long? = null
+    private var autoBreakClosedMillis = 0L
     private val collectedPoints = ArrayList<SimplePoint>()
 
     override fun onCreate() {
@@ -104,10 +127,31 @@ class TrackingService : Service(), LocationListener {
         val now = System.currentTimeMillis()
         collectedPoints.clear()
         lastAcceptedLocation = null
+        lastAcceptedPointAtMillis = 0L
+        lastFixLatitude = null
+        lastFixLongitude = null
+        lastFixTimeMillis = 0L
+        pauseAnchorLatitude = null
+        pauseAnchorLongitude = null
+        openAutoBreakStartedAtMillis = null
+        autoBreakClosedMillis = 0L
+        stationaryTracker.reset()
+        autoResumeDetector.reset()
         lastTickTimeMs = now
-        lastMovingFixTimeMs = now
         lastCueDistanceMeters = 0.0
         lastBandCueText = ""
+
+        // Seed the map center immediately from the freshest last-known device fix so it never shows a wrong city
+        val initialLoc = findBestLastKnownLocation(locationManager)
+        val initialPoint = initialLoc?.let {
+            SimplePoint(
+                latitude = it.latitude,
+                longitude = it.longitude,
+                elevation = if (it.hasAltitude()) it.altitude else 0.0,
+                timestampMs = if (it.time > 0L) it.time else now,
+                accuracy = if (it.hasAccuracy()) it.accuracy else 0f
+            )
+        }
 
         val initialState = LiveTrackingState(
             status = TrackingStatus.RECORDING,
@@ -116,7 +160,9 @@ class TrackingService : Service(), LocationListener {
             followRouteId = routeId,
             followRouteName = routeName,
             followRoutePoints = routePoints,
-            startTimeMs = now
+            startTimeMs = now,
+            gpsAccuracyMeters = initialLoc?.takeIf { it.hasAccuracy() }?.accuracy,
+            lastPoint = initialPoint
         )
         _trackingState.value = initialState
 
@@ -147,29 +193,69 @@ class TrackingService : Service(), LocationListener {
     private fun pauseWorkout() {
         val current = _trackingState.value
         if (current.status == TrackingStatus.IDLE || current.status == TrackingStatus.PAUSED) return
-        collectedPoints.lastOrNull()?.let { last ->
-            collectedPoints.add(last.copy(isPausedSegment = true, timestampMs = System.currentTimeMillis()))
+
+        val now = System.currentTimeMillis()
+        // If transitioning from auto-pause, close the auto-break timer first
+        openAutoBreakStartedAtMillis?.let { started ->
+            autoBreakClosedMillis += (now - started).coerceAtLeast(0L)
+            openAutoBreakStartedAtMillis = null
         }
-        _trackingState.update { it.copy(status = TrackingStatus.PAUSED, currentSpeedMps = 0.0, trackPoints = collectedPoints.toList()) }
+
+        val anchor = collectedPoints.lastOrNull() ?: current.lastPoint
+        pauseAnchorLatitude = anchor?.latitude
+        pauseAnchorLongitude = anchor?.longitude
+        autoResumeDetector.reset()
+        stationaryTracker.markBreakOpenManually()
+
+        val addedBreak = if (anchor != null && collectedPoints.lastOrNull()?.isPausedSegment != true) {
+            collectedPoints.add(anchor.copy(isPausedSegment = true, timestampMs = now))
+            1
+        } else 0
+
+        _trackingState.update {
+            it.copy(
+                status = TrackingStatus.PAUSED,
+                currentSpeedMps = 0.0,
+                breakCount = it.breakCount + addedBreak,
+                autoBreakMillis = autoBreakClosedMillis,
+                trackPoints = collectedPoints.toList()
+            )
+        }
         notificationHelper.updateTrackingNotification(_trackingState.value, currentPrefs.unitSystem)
         if (currentPrefs.voiceCuesEnabled) voiceCueEngine.speak("Workout paused.")
     }
 
-    private fun resumeWorkout() {
+    private fun resumeWorkout(autoResumed: Boolean = false) {
         val current = _trackingState.value
         if (current.status != TrackingStatus.PAUSED && current.status != TrackingStatus.AUTO_PAUSED) return
         val now = System.currentTimeMillis()
+        openAutoBreakStartedAtMillis?.let { started ->
+            autoBreakClosedMillis += (now - started).coerceAtLeast(0L)
+            openAutoBreakStartedAtMillis = null
+        }
+        pauseAnchorLatitude = null
+        pauseAnchorLongitude = null
+        autoResumeDetector.reset()
+        stationaryTracker.reset()
         lastTickTimeMs = now
-        lastMovingFixTimeMs = now
-        _trackingState.update { it.copy(status = TrackingStatus.RECORDING) }
+        _trackingState.update {
+            it.copy(
+                status = TrackingStatus.RECORDING,
+                autoBreakMillis = autoBreakClosedMillis
+            )
+        }
         notificationHelper.updateTrackingNotification(_trackingState.value, currentPrefs.unitSystem)
-        if (currentPrefs.voiceCuesEnabled) voiceCueEngine.speak("Workout resumed.")
+        if (currentPrefs.voiceCuesEnabled) {
+            voiceCueEngine.speak(if (autoResumed) "Movement detected. Workout resumed." else "Workout resumed.")
+        }
     }
 
     private fun stopWorkout() {
         timerJob?.cancel()
         runCatching { locationManager.removeUpdates(this) }
         releaseWakeLock()
+        stationaryTracker.reset()
+        autoResumeDetector.reset()
         _trackingState.update {
             it.copy(status = TrackingStatus.IDLE, currentSpeedMps = 0.0, trackPoints = collectedPoints.toList())
         }
@@ -195,20 +281,11 @@ class TrackingService : Service(), LocationListener {
                 _trackingState.update { st ->
                     if (st.status == TrackingStatus.IDLE) return@update st
                     val isMoving = st.status == TrackingStatus.RECORDING
-                    val shouldAutoPause = currentPrefs.autoPauseEnabled &&
-                        st.status == TrackingStatus.RECORDING &&
-                        st.movingMillis > 10_000L &&
-                        (now - lastMovingFixTimeMs) > 6_000L
-
-                    val nextStatus = if (shouldAutoPause) TrackingStatus.AUTO_PAUSED else st.status
-                    if (shouldAutoPause && currentPrefs.voiceCuesEnabled) {
-                        voiceCueEngine.speak("Auto paused.")
-                    }
-
+                    val openBreakMs = openAutoBreakStartedAtMillis?.let { (now - it).coerceAtLeast(0L) } ?: 0L
                     st.copy(
-                        status = nextStatus,
                         elapsedMillis = st.elapsedMillis + delta,
-                        movingMillis = if (isMoving && !shouldAutoPause) st.movingMillis + delta else st.movingMillis
+                        movingMillis = if (isMoving) st.movingMillis + delta else st.movingMillis,
+                        autoBreakMillis = autoBreakClosedMillis + openBreakMs
                     )
                 }
 
@@ -226,8 +303,8 @@ class TrackingService : Service(), LocationListener {
             if (locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
                 locationManager.requestLocationUpdates(
                     LocationManager.GPS_PROVIDER,
-                    1500L,
-                    2f,
+                    1000L,
+                    1f,
                     this,
                     Looper.getMainLooper()
                 )
@@ -235,8 +312,8 @@ class TrackingService : Service(), LocationListener {
             if (locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
                 locationManager.requestLocationUpdates(
                     LocationManager.NETWORK_PROVIDER,
-                    4000L,
-                    10f,
+                    3000L,
+                    5f,
                     this,
                     Looper.getMainLooper()
                 )
@@ -248,58 +325,122 @@ class TrackingService : Service(), LocationListener {
         val state = _trackingState.value
         if (state.status == TrackingStatus.IDLE) return
 
-        val accuracyOk = !location.hasAccuracy() || location.accuracy <= currentPrefs.minGpsAccuracyMeters
+        val atMillis = if (location.time > 0L) location.time else System.currentTimeMillis()
+
+        // Ruta adaptive accuracy gate: discard fixes worse than preferred threshold (default 25 m),
+        // unless nothing was accepted for > 15 s (indoors / urban canyon) — then widen to 65 m.
+        val isFallbackWindow = lastAcceptedPointAtMillis > 0L && (atMillis - lastAcceptedPointAtMillis) > 15_000L
+        val maxAccuracy = if (isFallbackWindow) maxOf(currentPrefs.minGpsAccuracyMeters, 65f) else currentPrefs.minGpsAccuracyMeters
+        val accuracy = if (location.hasAccuracy()) location.accuracy else 0f
+        val accuracyOk = !location.hasAccuracy() || accuracy <= maxAccuracy
+
         _trackingState.update {
             it.copy(
-                gpsAccuracyMeters = if (location.hasAccuracy()) location.accuracy else null,
-                isGpsLocked = accuracyOk
+                gpsAccuracyMeters = if (location.hasAccuracy()) accuracy else null,
+                isGpsLocked = accuracyOk,
+                isGpsFallbackAccuracy = accuracyOk && isFallbackWindow && accuracy > currentPrefs.minGpsAccuracyMeters
             )
         }
         if (!accuracyOk) return
 
-        val speedMps = if (location.hasSpeed()) location.speed.toDouble() else 0.0
-        val now = System.currentTimeMillis()
+        val inferredSpeed = computeSpeedMps(location, atMillis)
+        lastFixLatitude = location.latitude
+        lastFixLongitude = location.longitude
+        lastFixTimeMillis = atMillis
+
+        // Ruta AutoResumeDetector: while manually paused, keep watching fixes and auto-resume
+        // only when speed AND displacement >= 12 m from pause anchor hold for 3 s.
+        if (state.status == TrackingStatus.PAUSED) {
+            handlePausedFix(location, inferredSpeed, atMillis)
+            return
+        }
+
+        // Ruta Pacer-style StationaryTracker runs on every usable fix before the jitter filter.
+        if (currentPrefs.autoPauseEnabled) {
+            when (stationaryTracker.onSpeed(inferredSpeed, atMillis)) {
+                StationaryTracker.Event.BreakStarted -> {
+                    openAutoBreakStartedAtMillis = stationaryTracker.stationarySinceMillis ?: atMillis
+                    collectedPoints.add(
+                        SimplePoint(
+                            latitude = location.latitude,
+                            longitude = location.longitude,
+                            elevation = if (location.hasAltitude()) location.altitude else (collectedPoints.lastOrNull()?.elevation ?: 0.0),
+                            timestampMs = openAutoBreakStartedAtMillis ?: atMillis,
+                            accuracy = accuracy,
+                            speedMps = 0.0,
+                            isPausedSegment = true
+                        )
+                    )
+                    _trackingState.update {
+                        it.copy(
+                            status = TrackingStatus.AUTO_PAUSED,
+                            currentSpeedMps = 0.0,
+                            breakCount = it.breakCount + 1,
+                            trackPoints = collectedPoints.toList()
+                        )
+                    }
+                    notificationHelper.updateTrackingNotification(_trackingState.value, currentPrefs.unitSystem)
+                    if (currentPrefs.voiceCuesEnabled) voiceCueEngine.speak("Auto paused.")
+                    if (currentPrefs.bandAlertsEnabled) {
+                        notificationHelper.postSmartBandAlert("Dhadak · Auto-Paused", "Stopped moving — break marker dropped")
+                    }
+                }
+
+                StationaryTracker.Event.BreakEnded -> {
+                    openAutoBreakStartedAtMillis?.let { started ->
+                        autoBreakClosedMillis += (atMillis - started).coerceAtLeast(0L)
+                        openAutoBreakStartedAtMillis = null
+                    }
+                    _trackingState.update {
+                        it.copy(
+                            status = TrackingStatus.RECORDING,
+                            autoBreakMillis = autoBreakClosedMillis
+                        )
+                    }
+                    notificationHelper.updateTrackingNotification(_trackingState.value, currentPrefs.unitSystem)
+                    if (currentPrefs.voiceCuesEnabled) voiceCueEngine.speak("Resumed.")
+                }
+
+                StationaryTracker.Event.None -> Unit
+            }
+        }
+
+        if (_trackingState.value.status != TrackingStatus.RECORDING) return
+
         val prevLoc = lastAcceptedLocation
         val distDelta = if (prevLoc != null) {
             GeoMath.haversineMeters(prevLoc.latitude, prevLoc.longitude, location.latitude, location.longitude)
         } else 0.0
 
-        // Reject tiny jitter spikes and impossible GPS jumps
-        if (prevLoc != null && distDelta < 2.0) return
-        if (prevLoc != null && distDelta > 200.0 && (now - prevLoc.time) < 3000L) return
+        // Skip sub-1.5 m jitter so the route doesn't fuzz while standing still.
+        if (prevLoc != null && distDelta < 1.5) return
 
-        val inferredSpeed = if (speedMps > 0.1) speedMps else if (prevLoc != null) {
-            val dtSec = ((location.time - prevLoc.time) / 1000.0).coerceAtLeast(1.0)
-            distDelta / dtSec
-        } else 0.0
-
-        val isActuallyMoving = inferredSpeed >= currentPrefs.autoPauseSpeedMps
-        if (isActuallyMoving) lastMovingFixTimeMs = now
-
-        // Auto-resume if previously auto-paused and movement detected
-        if (state.status == TrackingStatus.AUTO_PAUSED && isActuallyMoving) {
-            _trackingState.update { it.copy(status = TrackingStatus.RECORDING) }
-            if (currentPrefs.voiceCuesEnabled) voiceCueEngine.speak("Resumed.")
+        // Ruta speed-based teleport rejection (tuned per sport to reject indoor/network jumps
+        // while keeping sprints and fast cycling descents intact).
+        val dtSeconds = if (lastAcceptedPointAtMillis > 0L) (atMillis - lastAcceptedPointAtMillis) / 1000.0 else 0.0
+        val maxRealisticSpeedMps = when (_trackingState.value.sport) {
+            SportType.RIDE -> 30.0
+            SportType.RUN -> 12.0
+            SportType.WALK, SportType.HIKE -> 8.0
         }
-
-        val currentStatus = _trackingState.value.status
-        if (currentStatus != TrackingStatus.RECORDING) return
+        if (prevLoc != null && dtSeconds >= 1.0 && distDelta / dtSeconds > maxRealisticSpeedMps) return
 
         val point = SimplePoint(
             latitude = location.latitude,
             longitude = location.longitude,
             elevation = if (location.hasAltitude()) location.altitude else (collectedPoints.lastOrNull()?.elevation ?: 0.0),
-            timestampMs = if (location.time > 0L) location.time else now,
-            accuracy = if (location.hasAccuracy()) location.accuracy else 0f,
+            timestampMs = atMillis,
+            accuracy = accuracy,
             speedMps = inferredSpeed
         )
         collectedPoints.add(point)
         lastAcceptedLocation = location
+        lastAcceptedPointAtMillis = atMillis
 
         val newDistance = _trackingState.value.distanceMeters + distDelta
         val (gain, loss) = GeoMath.computeElevationStats(collectedPoints)
 
-        // Optional Ruta-style route cue calculation
+        // Route turn cue calculation
         val cuePair = if (_trackingState.value.followRoutePoints.size >= 3) {
             WorkoutAnalyzer.computeRouteCue(point, _trackingState.value.followRoutePoints)
         } else null
@@ -345,6 +486,24 @@ class TrackingService : Service(), LocationListener {
                 )
             }
         }
+    }
+
+    private fun handlePausedFix(location: Location, speedMps: Double, atMillis: Long) {
+        val anchorLat = pauseAnchorLatitude ?: location.latitude.also { pauseAnchorLatitude = it }
+        val anchorLon = pauseAnchorLongitude ?: location.longitude.also { pauseAnchorLongitude = it }
+        val displacement = GeoMath.haversineMeters(anchorLat, anchorLon, location.latitude, location.longitude)
+        if (autoResumeDetector.onSample(speedMps, displacement, atMillis)) {
+            resumeWorkout(autoResumed = true)
+        }
+    }
+
+    private fun computeSpeedMps(location: Location, atMillis: Long): Double {
+        if (location.hasSpeed() && location.speed > 0f) return location.speed.toDouble()
+        val prevLat = lastFixLatitude ?: return 0.0
+        val prevLon = lastFixLongitude ?: return 0.0
+        val dtSec = (atMillis - lastFixTimeMillis) / 1000.0
+        if (dtSec <= 0.5) return 0.0
+        return GeoMath.haversineMeters(prevLat, prevLon, location.latitude, location.longitude) / dtSec
     }
 
     @Deprecated("Deprecated in Android API 29")
@@ -397,6 +556,20 @@ class TrackingService : Service(), LocationListener {
 
         fun resetState() {
             _trackingState.value = LiveTrackingState()
+        }
+
+        @SuppressLint("MissingPermission")
+        fun findBestLastKnownLocation(locationManager: LocationManager): Location? {
+            val providers = listOf(
+                LocationManager.GPS_PROVIDER,
+                LocationManager.NETWORK_PROVIDER,
+                LocationManager.PASSIVE_PROVIDER
+            )
+            return providers.mapNotNull { provider ->
+                runCatching { locationManager.getLastKnownLocation(provider) }.getOrNull()
+            }.maxWithOrNull(
+                compareBy<Location> { it.time }.thenBy { -(if (it.hasAccuracy()) it.accuracy else 999f) }
+            )
         }
 
         fun start(

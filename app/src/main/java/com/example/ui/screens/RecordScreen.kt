@@ -1,9 +1,16 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.os.Build
+import android.os.Bundle
+import android.os.Looper
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -50,8 +57,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -63,6 +73,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.domain.model.GpsSignalQuality
+import com.example.domain.model.SimplePoint
 import com.example.domain.model.SportType
 import com.example.domain.model.TrackingStatus
 import com.example.domain.util.Formatters
@@ -72,8 +84,11 @@ import com.example.ui.components.PulseStatusChip
 import com.example.ui.components.StatBlock
 import com.example.ui.components.sportIcon
 import com.example.ui.theme.TelemetryStyleLarge
+import com.example.ui.theme.TelemetryStyleSmall
 import com.example.ui.viewmodel.MainViewModel
+import kotlin.math.roundToInt
 
+@SuppressLint("MissingPermission")
 @Composable
 fun RecordScreen(
     viewModel: MainViewModel,
@@ -95,10 +110,22 @@ fun RecordScreen(
         )
     }
     var followCenter by remember { mutableStateOf(true) }
+    var recenterSignal by remember { mutableIntStateOf(0) }
     var isPocketLocked by remember { mutableStateOf(false) }
     var showSaveDialog by remember { mutableStateOf(false) }
     var showDiscardDialog by remember { mutableStateOf(false) }
     var permissionDeniedNote by remember { mutableStateOf(false) }
+    var pendingStartAfterPermission by remember { mutableStateOf(false) }
+
+    fun hasLocationPermission(): Boolean {
+        val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        return fine || coarse
+    }
+
+    var locationGranted by remember { mutableStateOf(hasLocationPermission()) }
+    var previewLocation by remember { mutableStateOf<SimplePoint?>(null) }
+    var previewAccuracyMeters by remember { mutableStateOf<Float?>(null) }
 
     val startRecordingAction: () -> Unit = {
         TrackingService.start(
@@ -116,20 +143,27 @@ fun RecordScreen(
     ) { result ->
         val fineGranted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true
         val coarseGranted = result[Manifest.permission.ACCESS_COARSE_LOCATION] == true
-        if (fineGranted || coarseGranted) {
+        locationGranted = fineGranted || coarseGranted
+        if (locationGranted) {
             permissionDeniedNote = false
-            startRecordingAction()
+            recenterSignal++
+            if (pendingStartAfterPermission) {
+                pendingStartAfterPermission = false
+                startRecordingAction()
+            }
         } else {
+            pendingStartAfterPermission = false
             permissionDeniedNote = true
         }
     }
 
-    fun requestPermissionsAndStart() {
-        val hasFine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        val hasCoarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        if (hasFine || hasCoarse) {
-            startRecordingAction()
+    fun requestPermissions(startAfter: Boolean) {
+        if (hasLocationPermission()) {
+            locationGranted = true
+            permissionDeniedNote = false
+            if (startAfter) startRecordingAction() else recenterSignal++
         } else {
+            pendingStartAfterPermission = startAfter
             val perms = buildList {
                 add(Manifest.permission.ACCESS_FINE_LOCATION)
                 add(Manifest.permission.ACCESS_COARSE_LOCATION)
@@ -141,13 +175,78 @@ fun RecordScreen(
         }
     }
 
+    // Automatically request foreground location when Record screen opens so the map shows the user's real location
+    LaunchedEffect(Unit) {
+        if (!locationGranted) {
+            requestPermissions(startAfter = false)
+        }
+    }
+
     val isActive = liveState.status != TrackingStatus.IDLE
     val isPaused = liveState.status == TrackingStatus.PAUSED
     val activeRoutePts = if (isActive) liveState.followRoutePoints else followRoute?.points.orEmpty()
     val activeSport = if (isActive) liveState.sport else selectedSport
 
+    // Ruta-style foreground-only location preview while the Record screen is open and idle.
+    // Stops immediately when leaving the screen or once TrackingService takes over.
+    DisposableEffect(locationGranted, isActive) {
+        if (!locationGranted || isActive) {
+            return@DisposableEffect onDispose {}
+        }
+        val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+
+        fun applyLocation(location: Location) {
+            previewLocation = SimplePoint(
+                latitude = location.latitude,
+                longitude = location.longitude,
+                elevation = if (location.hasAltitude()) location.altitude else 0.0,
+                timestampMs = if (location.time > 0L) location.time else System.currentTimeMillis(),
+                accuracy = if (location.hasAccuracy()) location.accuracy else 0f
+            )
+            previewAccuracyMeters = if (location.hasAccuracy()) location.accuracy else null
+        }
+
+        TrackingService.findBestLastKnownLocation(locationManager)?.let(::applyLocation)
+
+        val listener = object : LocationListener {
+            override fun onLocationChanged(location: Location) = applyLocation(location)
+            override fun onProviderEnabled(provider: String) = Unit
+            override fun onProviderDisabled(provider: String) = Unit
+            @Deprecated("Deprecated in Android API 29")
+            override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
+        }
+
+        runCatching {
+            if (locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                locationManager.requestLocationUpdates(
+                    LocationManager.GPS_PROVIDER,
+                    2000L,
+                    2f,
+                    listener,
+                    Looper.getMainLooper()
+                )
+            }
+            if (locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                locationManager.requestLocationUpdates(
+                    LocationManager.NETWORK_PROVIDER,
+                    3000L,
+                    5f,
+                    listener,
+                    Looper.getMainLooper()
+                )
+            }
+        }
+
+        onDispose {
+            runCatching { locationManager.removeUpdates(listener) }
+        }
+    }
+
+    val displayedCenter = if (isActive) (liveState.lastPoint ?: previewLocation) else previewLocation
+    val displayedAccuracy = if (isActive) (liveState.gpsAccuracyMeters ?: previewAccuracyMeters) else previewAccuracyMeters
+
     Box(modifier = Modifier.fillMaxSize()) {
-        // Full-bleed OpenStreetMap Background
+        // Full-bleed OpenStreetMap vector background (MapLibre + OpenFreeMap, no API key)
         OsmMapView(
             modifier = Modifier.fillMaxSize(),
             themeMode = prefs.themeMode,
@@ -155,8 +254,9 @@ fun RecordScreen(
             primaryPolyline = liveState.trackPoints,
             secondaryPolyline = activeRoutePts,
             secondaryColorArgb = AndroidColor.parseColor("#1E3A5F"),
-            centerPoint = liveState.lastPoint,
+            centerPoint = displayedCenter,
             followCenter = followCenter,
+            recenterSignal = recenterSignal,
             showMyLocation = true
         )
 
@@ -173,24 +273,71 @@ fun RecordScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val chipLabel = when {
-                    !isActive -> "Ready · OSM Offline"
-                    liveState.status == TrackingStatus.AUTO_PAUSED -> "Auto-Paused"
-                    liveState.status == TrackingStatus.PAUSED -> "Paused"
-                    liveState.isGpsLocked -> "GPS Locked (${liveState.gpsAccuracyMeters?.toInt() ?: 0} m)"
-                    else -> "Searching GPS..."
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val chipLabel = when {
+                        !locationGranted -> "Grant GPS Access"
+                        !isActive && previewLocation == null -> "Locating you..."
+                        !isActive -> "Ready · Local GPS"
+                        liveState.status == TrackingStatus.AUTO_PAUSED -> "Auto-Paused"
+                        liveState.status == TrackingStatus.PAUSED -> "Paused"
+                        liveState.isGpsLocked -> "Recording"
+                        else -> "Searching GPS..."
+                    }
+                    val chipColor = when {
+                        !locationGranted -> MaterialTheme.colorScheme.error
+                        !isActive && previewLocation == null -> MaterialTheme.colorScheme.primary
+                        !isActive -> MaterialTheme.colorScheme.tertiary
+                        liveState.status == TrackingStatus.PAUSED || liveState.status == TrackingStatus.AUTO_PAUSED -> MaterialTheme.colorScheme.error
+                        liveState.isGpsLocked -> MaterialTheme.colorScheme.tertiary
+                        else -> MaterialTheme.colorScheme.primary
+                    }
+                    PulseStatusChip(
+                        label = chipLabel,
+                        dotColor = chipColor,
+                        isPulsing = (isActive && liveState.status == TrackingStatus.RECORDING) || (locationGranted && !isActive && previewLocation == null)
+                    )
+
+                    // Ruta-style live GPS accuracy pill
+                    if (displayedAccuracy != null && locationGranted) {
+                        val accInt = displayedAccuracy.roundToInt()
+                        val quality = if (isActive) {
+                            liveState.signalQuality
+                        } else {
+                            when {
+                                accInt <= 10 -> GpsSignalQuality.STRONG
+                                accInt <= 25 -> GpsSignalQuality.FAIR
+                                else -> GpsSignalQuality.WEAK
+                            }
+                        }
+                        val pillContainer = when (quality) {
+                            GpsSignalQuality.STRONG -> MaterialTheme.colorScheme.tertiaryContainer
+                            GpsSignalQuality.FAIR -> MaterialTheme.colorScheme.secondaryContainer
+                            GpsSignalQuality.WEAK -> MaterialTheme.colorScheme.errorContainer
+                            GpsSignalQuality.SEARCHING -> MaterialTheme.colorScheme.surfaceContainerHigh
+                        }
+                        val pillContent = when (quality) {
+                            GpsSignalQuality.STRONG -> MaterialTheme.colorScheme.onTertiaryContainer
+                            GpsSignalQuality.FAIR -> MaterialTheme.colorScheme.onSecondaryContainer
+                            GpsSignalQuality.WEAK -> MaterialTheme.colorScheme.onErrorContainer
+                            GpsSignalQuality.SEARCHING -> MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = pillContainer.copy(alpha = 0.94f),
+                            modifier = Modifier.testTag("record_gps_accuracy_pill")
+                        ) {
+                            Text(
+                                text = if (isActive && liveState.isGpsFallbackAccuracy) "±${accInt} m*" else "±${accInt} m",
+                                style = TelemetryStyleSmall,
+                                color = pillContent,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
                 }
-                val chipColor = when {
-                    !isActive -> MaterialTheme.colorScheme.secondary
-                    liveState.status == TrackingStatus.PAUSED || liveState.status == TrackingStatus.AUTO_PAUSED -> MaterialTheme.colorScheme.error
-                    liveState.isGpsLocked -> MaterialTheme.colorScheme.tertiary
-                    else -> MaterialTheme.colorScheme.primary
-                }
-                PulseStatusChip(
-                    label = chipLabel,
-                    dotColor = chipColor,
-                    isPulsing = isActive && liveState.status == TrackingStatus.RECORDING
-                )
 
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Surface(
@@ -222,7 +369,7 @@ fun RecordScreen(
                 }
             }
 
-            // Follow Route Banner (Ruta-style live next turn cue!)
+            // Follow Route Banner (Ruta-style live next turn cue)
             val activeRouteName = if (isActive) liveState.followRouteName else followRoute?.name
             if (!activeRouteName.isNullOrBlank()) {
                 Surface(
@@ -277,7 +424,7 @@ fun RecordScreen(
                     color = MaterialTheme.colorScheme.errorContainer
                 ) {
                     Text(
-                        text = "Location permission is required to record GPS workouts. Tap Start to grant access.",
+                        text = "Location permission is required to show your live location and record GPS workouts. Tap Start or the GPS button to grant access.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onErrorContainer,
                         modifier = Modifier.padding(12.dp)
@@ -286,17 +433,24 @@ fun RecordScreen(
             }
         }
 
-        // Recenter FAB
+        // Recenter / Locate FAB (snaps straight to live GPS position or requests permission)
         FloatingActionButton(
-            onClick = { followCenter = !followCenter },
+            onClick = {
+                if (!locationGranted) {
+                    requestPermissions(startAfter = false)
+                } else {
+                    followCenter = true
+                    recenterSignal++
+                }
+            },
             containerColor = MaterialTheme.colorScheme.surface,
-            contentColor = if (followCenter) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            contentColor = if (followCenter && locationGranted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 16.dp, bottom = if (isActive) 288.dp else 256.dp)
+                .padding(end = 16.dp, bottom = if (isActive) 304.dp else 256.dp)
                 .testTag("record_recenter_fab")
         ) {
-            Icon(Icons.Default.MyLocation, contentDescription = "Toggle map follow")
+            Icon(Icons.Default.MyLocation, contentDescription = "Center on my live location")
         }
 
         // Bottom Telemetry & Controls Drawer
@@ -356,7 +510,7 @@ fun RecordScreen(
                     }
 
                     Button(
-                        onClick = { requestPermissionsAndStart() },
+                        onClick = { requestPermissions(startAfter = true) },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(56.dp)
@@ -418,7 +572,7 @@ fun RecordScreen(
                             modifier = Modifier.weight(1f)
                         )
                         StatBlock(
-                            label = "Elev Gain",
+                            label = if (liveState.breakCount > 0) "Elev · ${liveState.breakCount} brk" else "Elev Gain",
                             value = Formatters.formatElevation(liveState.elevationGainMeters, prefs.unitSystem),
                             modifier = Modifier.weight(1f)
                         )

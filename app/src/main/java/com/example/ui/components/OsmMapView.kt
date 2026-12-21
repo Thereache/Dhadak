@@ -41,6 +41,7 @@ import com.example.data.map.MapBoundingBox
 import com.example.data.map.MapStyle
 import com.example.data.prefs.ThemeMode
 import com.example.domain.model.SimplePoint
+import com.example.domain.util.GeoMath
 import kotlinx.coroutines.delay
 import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
@@ -72,7 +73,7 @@ private const val BREAK_LAYER = "dhadak-breaks-layer"
 private const val MARKER_SOURCE = "dhadak-markers"
 private const val MARKER_LAYER = "dhadak-markers-layer"
 
-private val FALLBACK_CENTER = LatLng(23.0225, 72.5714)
+private val WORLD_CENTER = LatLng(20.0, 0.0)
 
 /**
  * MapLibre vector OpenStreetMap view adapted from Ruta (com.omersusin.ruta).
@@ -90,8 +91,9 @@ fun OsmMapView(
     secondaryColorArgb: Int = AndroidColor.parseColor("#1E3A5F"),
     highlightPoint: SimplePoint? = null,
     centerPoint: SimplePoint? = null,
-    defaultZoom: Double = 14.0,
+    defaultZoom: Double = 15.0,
     followCenter: Boolean = false,
+    recenterSignal: Int = 0,
     showMyLocation: Boolean = false,
     fitBoundsOnData: Boolean = false,
     interactive: Boolean = true,
@@ -297,12 +299,14 @@ fun OsmMapView(
                 )
 
                 if (!centeredOnce) {
-                    val target = currentCenterPoint?.let { LatLng(it.latitude, it.longitude) } ?: FALLBACK_CENTER
+                    val hasRealFix = currentCenterPoint != null
+                    val target = currentCenterPoint?.let { LatLng(it.latitude, it.longitude) } ?: WORLD_CENTER
+                    val zoom = if (hasRealFix) defaultZoom else 2.0
                     map.cameraPosition = CameraPosition.Builder()
                         .target(target)
-                        .zoom(defaultZoom)
+                        .zoom(zoom)
                         .build()
-                    if (currentCenterPoint != null) centeredOnce = true
+                    if (hasRealFix) centeredOnce = true
                 }
 
                 styleLoaded = true
@@ -317,6 +321,19 @@ fun OsmMapView(
         if (!styleLoaded) showLoadError = true
     }
 
+    // Ruta-style explicit recenter signal (320ms smooth snap to live GPS fix)
+    LaunchedEffect(recenterSignal, styleLoaded) {
+        if (recenterSignal == 0 || !styleLoaded) return@LaunchedEffect
+        val pt = currentCenterPoint ?: return@LaunchedEffect
+        libreMap?.animateCamera(
+            CameraUpdateFactory.newLatLngZoom(
+                LatLng(pt.latitude, pt.longitude),
+                maxOf(libreMap?.cameraPosition?.zoom ?: defaultZoom, 15.0)
+            ),
+            320
+        )
+    }
+
     Box(modifier = modifier) {
         AndroidView(
             factory = { mapView },
@@ -325,11 +342,12 @@ fun OsmMapView(
                 val map = libreMap ?: return@AndroidView
                 if (!styleLoaded) return@AndroidView
 
-                // Split primary route cleanly across paused breaks
+                // Split primary route cleanly across paused breaks (display-simplified against jitter)
+                val displayPoints = GeoMath.simplified(primaryPolyline, minMoveMeters = 2.0)
                 val segments = mutableListOf<MutableList<Point>>()
                 val breakPoints = mutableListOf<Point>()
                 var currentSeg = mutableListOf<Point>()
-                for (pt in primaryPolyline) {
+                for (pt in displayPoints) {
                     if (pt.isPausedSegment) {
                         if (currentSeg.size >= 2) segments.add(currentSeg)
                         breakPoints.add(Point.fromLngLat(pt.longitude, pt.latitude))
@@ -385,10 +403,11 @@ fun OsmMapView(
                     )
                     if (followCenter || !centeredOnce) {
                         centeredOnce = true
+                        val targetZoom = maxOf(map.cameraPosition.zoom, 15.0)
                         map.animateCamera(
                             CameraUpdateFactory.newLatLngZoom(
                                 LatLng(centerPoint.latitude, centerPoint.longitude),
-                                if (map.cameraPosition.zoom < 12.0) 15.0 else map.cameraPosition.zoom
+                                if (map.cameraPosition.zoom < 12.0) defaultZoom else targetZoom
                             ),
                             320
                         )

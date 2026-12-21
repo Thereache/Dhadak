@@ -28,6 +28,11 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Route
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.foundation.Image
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -64,8 +69,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.domain.model.SimplePoint
 import com.example.domain.model.SportType
 import com.example.domain.util.Formatters
+import com.example.ui.components.ActivityShareCardGenerator
 import com.example.ui.components.OsmMapView
 import com.example.ui.components.ScrubProfileChart
+import com.example.ui.components.ShareCardStyle
 import com.example.ui.components.SplitBarRow
 import com.example.ui.components.StatBlock
 import com.example.ui.components.sportAccent
@@ -95,6 +102,7 @@ fun ActivityDetailScreen(
     var showEditDialog by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
     var showSegmentDialog by remember { mutableStateOf(false) }
+    var showShareDialog by remember { mutableStateOf(false) }
 
     val exportGpxLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/gpx+xml")
@@ -136,6 +144,9 @@ fun ActivityDetailScreen(
                 },
                 actions = {
                     if (act != null) {
+                        IconButton(onClick = { showShareDialog = true }, modifier = Modifier.testTag("detail_share_button")) {
+                            Icon(Icons.Default.Share, contentDescription = "Share workout")
+                        }
                         IconButton(onClick = { showEditDialog = true }, modifier = Modifier.testTag("detail_edit_button")) {
                             Icon(Icons.Default.Edit, contentDescription = "Edit workout")
                         }
@@ -479,6 +490,77 @@ fun ActivityDetailScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showSegmentDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showShareDialog && act != null) {
+        var selectedStyle by remember { mutableStateOf(ShareCardStyle.DARK) }
+        val cardBitmap = remember(act, points, prefs.unitSystem, selectedStyle) {
+            ActivityShareCardGenerator.renderBitmap(act, points, prefs.unitSystem, selectedStyle)
+        }
+
+        AlertDialog(
+            onDismissRequest = { showShareDialog = false },
+            title = { Text("Share Activity") },
+            text = {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Image(
+                        bitmap = cardBitmap.asImageBitmap(),
+                        contentDescription = "Share card preview for ${act.title}",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(290.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                    )
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ShareCardStyle.entries.forEach { st ->
+                            FilterChip(
+                                selected = selectedStyle == st,
+                                onClick = { selectedStyle = st },
+                                label = { Text(st.label) },
+                                modifier = Modifier.testTag("share_style_${st.name.lowercase()}")
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                showShareDialog = false
+                                ActivityShareCardGenerator.shareGpxFile(context, act, points)
+                            },
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("share_gpx_button"),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("Share GPX", maxLines = 1)
+                        }
+                        Button(
+                            onClick = {
+                                showShareDialog = false
+                                ActivityShareCardGenerator.shareCardImage(context, act, cardBitmap, prefs.unitSystem)
+                            },
+                            modifier = Modifier.weight(1.2f).height(48.dp).testTag("share_image_button"),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Share Card", maxLines = 1)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showShareDialog = false }) { Text("Close") }
             }
         )
     }

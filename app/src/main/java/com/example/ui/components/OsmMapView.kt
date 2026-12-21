@@ -61,6 +61,7 @@ import org.maplibre.geojson.LineString
 import org.maplibre.geojson.Point
 
 private const val NOW_SOURCE = "dhadak-now"
+private const val NOW_ACCURACY_LAYER = "dhadak-now-accuracy"
 private const val NOW_HALO_LAYER = "dhadak-now-halo"
 private const val NOW_LAYER = "dhadak-now-dot"
 private const val ROUTE_SOURCE = "dhadak-route"
@@ -91,12 +92,13 @@ fun OsmMapView(
     secondaryColorArgb: Int = AndroidColor.parseColor("#1E3A5F"),
     highlightPoint: SimplePoint? = null,
     centerPoint: SimplePoint? = null,
-    defaultZoom: Double = 15.0,
+    defaultZoom: Double = 16.5,
     followCenter: Boolean = false,
     recenterSignal: Int = 0,
     showMyLocation: Boolean = false,
     fitBoundsOnData: Boolean = false,
     interactive: Boolean = true,
+    onUserPanned: (() -> Unit)? = null,
     onBoundsChanged: ((MapBoundingBox, Double) -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -131,7 +133,9 @@ fun OsmMapView(
     var markerSource by remember(mapView, styleUri) { mutableStateOf<GeoJsonSource?>(null) }
 
     val currentBoundsCallback by rememberUpdatedState(onBoundsChanged)
+    val currentUserPannedCallback by rememberUpdatedState(onUserPanned)
     val currentCenterPoint by rememberUpdatedState(centerPoint)
+    val currentFollowCenter by rememberUpdatedState(followCenter)
 
     DisposableEffect(lifecycleOwner, mapView) {
         var started = false
@@ -208,6 +212,12 @@ fun OsmMapView(
                 isTiltGesturesEnabled = false
             }
 
+            map.addOnCameraMoveStartedListener { reason ->
+                if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
+                    currentUserPannedCallback?.invoke()
+                }
+            }
+
             map.addOnCameraIdleListener {
                 val region = map.projection.visibleRegion.latLngBounds
                 currentBoundsCallback?.invoke(
@@ -279,34 +289,47 @@ fun OsmMapView(
                     )
                 )
 
-                val nSrc = GeoJsonSource(NOW_SOURCE, FeatureCollection.fromFeatures(emptyList()))
+                val initialNowFeatures = currentCenterPoint?.let {
+                    listOf(Feature.fromGeometry(Point.fromLngLat(it.longitude, it.latitude)))
+                } ?: emptyList()
+                val nSrc = GeoJsonSource(NOW_SOURCE, FeatureCollection.fromFeatures(initialNowFeatures))
                 style.addSource(nSrc)
                 nowSource = nSrc
+                style.addLayer(
+                    CircleLayer(NOW_ACCURACY_LAYER, NOW_SOURCE).withProperties(
+                        PropertyFactory.circleRadius(18f),
+                        PropertyFactory.circleColor(primaryColorArgb),
+                        PropertyFactory.circleOpacity(0.11f),
+                        PropertyFactory.circleStrokeColor(primaryColorArgb),
+                        PropertyFactory.circleStrokeOpacity(0.32f),
+                        PropertyFactory.circleStrokeWidth(1.5f)
+                    )
+                )
                 style.addLayer(
                     CircleLayer(NOW_HALO_LAYER, NOW_SOURCE).withProperties(
                         PropertyFactory.circleRadius(14f),
                         PropertyFactory.circleColor(primaryColorArgb),
-                        PropertyFactory.circleOpacity(0.22f)
+                        PropertyFactory.circleOpacity(0.24f)
                     )
                 )
                 style.addLayer(
                     CircleLayer(NOW_LAYER, NOW_SOURCE).withProperties(
-                        PropertyFactory.circleRadius(7f),
+                        PropertyFactory.circleRadius(7.5f),
                         PropertyFactory.circleColor(primaryColorArgb),
                         PropertyFactory.circleStrokeColor(casingColorArgb),
-                        PropertyFactory.circleStrokeWidth(2.5f)
+                        PropertyFactory.circleStrokeWidth(2.8f)
                     )
                 )
 
+                val initialPt = currentCenterPoint
                 if (!centeredOnce) {
-                    val hasRealFix = currentCenterPoint != null
-                    val target = currentCenterPoint?.let { LatLng(it.latitude, it.longitude) } ?: WORLD_CENTER
-                    val zoom = if (hasRealFix) defaultZoom else 2.0
+                    val target = initialPt?.let { LatLng(it.latitude, it.longitude) } ?: WORLD_CENTER
+                    val zoom = if (initialPt != null) defaultZoom else 2.0
                     map.cameraPosition = CameraPosition.Builder()
                         .target(target)
                         .zoom(zoom)
                         .build()
-                    if (hasRealFix) centeredOnce = true
+                    if (initialPt != null) centeredOnce = true
                 }
 
                 styleLoaded = true
@@ -321,14 +344,54 @@ fun OsmMapView(
         if (!styleLoaded) showLoadError = true
     }
 
-    // Ruta-style explicit recenter signal (320ms smooth snap to live GPS fix)
+    // Guarantee live dot, accuracy ring, and auto-follow camera always update immediately on fix or style load
+    LaunchedEffect(styleLoaded, centerPoint, followCenter) {
+        if (!styleLoaded) return@LaunchedEffect
+        val map = libreMap ?: return@LaunchedEffect
+        val pt = centerPoint
+        if (pt != null) {
+            nowSource?.setGeoJson(
+                FeatureCollection.fromFeatures(
+                    listOf(Feature.fromGeometry(Point.fromLngLat(pt.longitude, pt.latitude)))
+                )
+            )
+            // Scale translucent accuracy circle to real GPS accuracy meters
+            if (pt.accuracy > 0f) {
+                val mpp = map.projection.getMetersPerPixelAtLatitude(pt.latitude).coerceAtLeast(0.1)
+                val radiusPx = (pt.accuracy / mpp).toFloat().coerceIn(14f, 92f)
+                map.style?.getLayerAs<CircleLayer>(NOW_ACCURACY_LAYER)
+                    ?.setProperties(PropertyFactory.circleRadius(radiusPx))
+            }
+            if (currentFollowCenter || !centeredOnce) {
+                val isFirstSnap = !centeredOnce
+                centeredOnce = true
+                val targetLatLng = LatLng(pt.latitude, pt.longitude)
+                val targetZoom = if (map.cameraPosition.zoom < 14.0) defaultZoom else maxOf(map.cameraPosition.zoom, defaultZoom)
+                if (isFirstSnap) {
+                    map.moveCamera(CameraUpdateFactory.newLatLngZoom(targetLatLng, targetZoom))
+                } else {
+                    map.animateCamera(CameraUpdateFactory.newLatLngZoom(targetLatLng, targetZoom), 320)
+                }
+            }
+        } else if (showMyLocation) {
+            nowSource?.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
+        }
+    }
+
+    // Explicit recenter button snap
     LaunchedEffect(recenterSignal, styleLoaded) {
         if (recenterSignal == 0 || !styleLoaded) return@LaunchedEffect
         val pt = currentCenterPoint ?: return@LaunchedEffect
-        libreMap?.animateCamera(
+        val map = libreMap ?: return@LaunchedEffect
+        nowSource?.setGeoJson(
+            FeatureCollection.fromFeatures(
+                listOf(Feature.fromGeometry(Point.fromLngLat(pt.longitude, pt.latitude)))
+            )
+        )
+        map.animateCamera(
             CameraUpdateFactory.newLatLngZoom(
                 LatLng(pt.latitude, pt.longitude),
-                maxOf(libreMap?.cameraPosition?.zoom ?: defaultZoom, 15.0)
+                maxOf(map.cameraPosition.zoom, defaultZoom)
             ),
             320
         )
@@ -401,19 +464,7 @@ fun OsmMapView(
                             listOf(Feature.fromGeometry(Point.fromLngLat(centerPoint.longitude, centerPoint.latitude)))
                         )
                     )
-                    if (followCenter || !centeredOnce) {
-                        centeredOnce = true
-                        val targetZoom = maxOf(map.cameraPosition.zoom, 15.0)
-                        map.animateCamera(
-                            CameraUpdateFactory.newLatLngZoom(
-                                LatLng(centerPoint.latitude, centerPoint.longitude),
-                                if (map.cameraPosition.zoom < 12.0) defaultZoom else targetZoom
-                            ),
-                            320
-                        )
-                    }
                 } else if (showMyLocation) {
-                    // Keep nowSource empty until a real GPS fix arrives
                     nowSource?.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
                 }
 

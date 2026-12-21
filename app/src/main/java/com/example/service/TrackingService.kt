@@ -8,6 +8,7 @@ import android.content.pm.ServiceInfo
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.location.LocationRequest
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
@@ -72,6 +73,7 @@ class TrackingService : Service(), LocationListener {
     private var lastBandCueText = ""
     private var lastAcceptedLocation: Location? = null
     private var lastAcceptedPointAtMillis = 0L
+    private var lastStrongGpsFixTimeMillis = 0L
     private var lastFixLatitude: Double? = null
     private var lastFixLongitude: Double? = null
     private var lastFixTimeMillis = 0L
@@ -128,6 +130,7 @@ class TrackingService : Service(), LocationListener {
         collectedPoints.clear()
         lastAcceptedLocation = null
         lastAcceptedPointAtMillis = 0L
+        lastStrongGpsFixTimeMillis = 0L
         lastFixLatitude = null
         lastFixLongitude = null
         lastFixTimeMillis = 0L
@@ -304,16 +307,32 @@ class TrackingService : Service(), LocationListener {
                 locationManager.requestLocationUpdates(
                     LocationManager.GPS_PROVIDER,
                     1000L,
-                    1f,
+                    0f,
                     this,
                     Looper.getMainLooper()
+                )
+            }
+            // Native OS Fused provider on Android 12+ (no Google Play Services required)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                locationManager.allProviders.contains(LocationManager.FUSED_PROVIDER)
+            ) {
+                val request = LocationRequest.Builder(1000L)
+                    .setQuality(LocationRequest.QUALITY_HIGH_ACCURACY)
+                    .setMinUpdateIntervalMillis(500L)
+                    .setMinUpdateDistanceMeters(0f)
+                    .build()
+                locationManager.requestLocationUpdates(
+                    LocationManager.FUSED_PROVIDER,
+                    request,
+                    mainExecutor,
+                    this
                 )
             }
             if (locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
                 locationManager.requestLocationUpdates(
                     LocationManager.NETWORK_PROVIDER,
                     3000L,
-                    5f,
+                    0f,
                     this,
                     Looper.getMainLooper()
                 )
@@ -326,6 +345,12 @@ class TrackingService : Service(), LocationListener {
         if (state.status == TrackingStatus.IDLE) return
 
         val atMillis = if (location.time > 0L) location.time else System.currentTimeMillis()
+        val isNetworkProvider = location.provider == LocationManager.NETWORK_PROVIDER
+
+        // Once satellite GPS is locked (<= 20 m), ignore coarse network fixes unless GPS goes silent > 15 s
+        if (isNetworkProvider && lastStrongGpsFixTimeMillis > 0L && (atMillis - lastStrongGpsFixTimeMillis) < 15_000L) {
+            return
+        }
 
         // Ruta adaptive accuracy gate: discard fixes worse than preferred threshold (default 25 m),
         // unless nothing was accepted for > 15 s (indoors / urban canyon) — then widen to 65 m.
@@ -333,6 +358,10 @@ class TrackingService : Service(), LocationListener {
         val maxAccuracy = if (isFallbackWindow) maxOf(currentPrefs.minGpsAccuracyMeters, 65f) else currentPrefs.minGpsAccuracyMeters
         val accuracy = if (location.hasAccuracy()) location.accuracy else 0f
         val accuracyOk = !location.hasAccuracy() || accuracy <= maxAccuracy
+
+        if (!isNetworkProvider && location.hasAccuracy() && accuracy <= 20f) {
+            lastStrongGpsFixTimeMillis = atMillis
+        }
 
         _trackingState.update {
             it.copy(
@@ -558,18 +587,53 @@ class TrackingService : Service(), LocationListener {
             _trackingState.value = LiveTrackingState()
         }
 
+        /**
+         * Official Android location quality comparator: favors fresh accurate GPS fixes
+         * over newer coarse network/cell fixes so a 1500 m tower fix never beats an 8 m GPS lock.
+         */
+        fun isBetterLocation(candidate: Location, currentBest: Location?): Boolean {
+            if (currentBest == null) return true
+            val twoMinutesMs = 120_000L
+            val timeDelta = candidate.time - currentBest.time
+            val isSignificantlyNewer = timeDelta > twoMinutesMs
+            val isSignificantlyOlder = timeDelta < -twoMinutesMs
+            val isNewer = timeDelta > 0
+
+            if (isSignificantlyNewer) return true
+            if (isSignificantlyOlder) return false
+
+            val candidateAcc = if (candidate.hasAccuracy()) candidate.accuracy else 9999f
+            val bestAcc = if (currentBest.hasAccuracy()) currentBest.accuracy else 9999f
+            val accuracyDelta = (candidateAcc - bestAcc).toInt()
+            val isLessAccurate = accuracyDelta > 0
+            val isMoreAccurate = accuracyDelta < 0
+            val isSignificantlyLessAccurate = accuracyDelta > 80
+            val isFromSameProvider = candidate.provider == currentBest.provider
+
+            return when {
+                isMoreAccurate -> true
+                isNewer && !isLessAccurate -> true
+                isNewer && !isSignificantlyLessAccurate && isFromSameProvider -> true
+                else -> false
+            }
+        }
+
         @SuppressLint("MissingPermission")
         fun findBestLastKnownLocation(locationManager: LocationManager): Location? {
-            val providers = listOf(
-                LocationManager.GPS_PROVIDER,
-                LocationManager.NETWORK_PROVIDER,
-                LocationManager.PASSIVE_PROVIDER
-            )
-            return providers.mapNotNull { provider ->
-                runCatching { locationManager.getLastKnownLocation(provider) }.getOrNull()
-            }.maxWithOrNull(
-                compareBy<Location> { it.time }.thenBy { -(if (it.hasAccuracy()) it.accuracy else 999f) }
-            )
+            val providers = buildList {
+                add(LocationManager.GPS_PROVIDER)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    add(LocationManager.FUSED_PROVIDER)
+                }
+                add(LocationManager.NETWORK_PROVIDER)
+                add(LocationManager.PASSIVE_PROVIDER)
+            }
+            var best: Location? = null
+            for (provider in providers) {
+                val loc = runCatching { locationManager.getLastKnownLocation(provider) }.getOrNull() ?: continue
+                if (isBetterLocation(loc, best)) best = loc
+            }
+            return best
         }
 
         fun start(

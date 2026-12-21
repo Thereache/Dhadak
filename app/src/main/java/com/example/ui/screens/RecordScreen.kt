@@ -8,6 +8,7 @@ import android.graphics.Color as AndroidColor
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.location.LocationRequest
 import android.os.Build
 import android.os.Bundle
 import android.os.Looper
@@ -187,15 +188,23 @@ fun RecordScreen(
     val activeRoutePts = if (isActive) liveState.followRoutePoints else followRoute?.points.orEmpty()
     val activeSport = if (isActive) liveState.sport else selectedSport
 
-    // Ruta-style foreground-only location preview while the Record screen is open and idle.
+    // High-accuracy foreground location preview while Record screen is open and idle.
     // Stops immediately when leaving the screen or once TrackingService takes over.
     DisposableEffect(locationGranted, isActive) {
         if (!locationGranted || isActive) {
             return@DisposableEffect onDispose {}
         }
         val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        var bestLocation: Location? = null
 
         fun applyLocation(location: Location) {
+            val previousBest = bestLocation
+            if (!TrackingService.isBetterLocation(location, previousBest)) return
+
+            val prevAcc = previousBest?.takeIf { it.hasAccuracy() }?.accuracy ?: Float.MAX_VALUE
+            val newAcc = if (location.hasAccuracy()) location.accuracy else Float.MAX_VALUE
+            bestLocation = location
+
             previewLocation = SimplePoint(
                 latitude = location.latitude,
                 longitude = location.longitude,
@@ -204,6 +213,13 @@ fun RecordScreen(
                 accuracy = if (location.hasAccuracy()) location.accuracy else 0f
             )
             previewAccuracyMeters = if (location.hasAccuracy()) location.accuracy else null
+
+            // Auto-snap straight onto the sharper GPS spot so the user never has to tap the Locate button
+            val sharpUpgrade = previousBest == null || (newAcc < prevAcc * 0.65f && prevAcc > 20f)
+            if (sharpUpgrade) {
+                followCenter = true
+                recenterSignal++
+            }
         }
 
         TrackingService.findBestLastKnownLocation(locationManager)?.let(::applyLocation)
@@ -220,17 +236,32 @@ fun RecordScreen(
             if (locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
                 locationManager.requestLocationUpdates(
                     LocationManager.GPS_PROVIDER,
-                    2000L,
-                    2f,
+                    500L,
+                    0f,
                     listener,
                     Looper.getMainLooper()
+                )
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                locationManager.allProviders.contains(LocationManager.FUSED_PROVIDER)
+            ) {
+                val request = LocationRequest.Builder(1000L)
+                    .setQuality(LocationRequest.QUALITY_HIGH_ACCURACY)
+                    .setMinUpdateIntervalMillis(500L)
+                    .setMinUpdateDistanceMeters(0f)
+                    .build()
+                locationManager.requestLocationUpdates(
+                    LocationManager.FUSED_PROVIDER,
+                    request,
+                    context.mainExecutor,
+                    listener
                 )
             }
             if (locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
                 locationManager.requestLocationUpdates(
                     LocationManager.NETWORK_PROVIDER,
-                    3000L,
-                    5f,
+                    2500L,
+                    0f,
                     listener,
                     Looper.getMainLooper()
                 )
@@ -255,9 +286,11 @@ fun RecordScreen(
             secondaryPolyline = activeRoutePts,
             secondaryColorArgb = AndroidColor.parseColor("#1E3A5F"),
             centerPoint = displayedCenter,
+            defaultZoom = 16.5,
             followCenter = followCenter,
             recenterSignal = recenterSignal,
-            showMyLocation = true
+            showMyLocation = true,
+            onUserPanned = { followCenter = false }
         )
 
         // Top Overlay Status Bar

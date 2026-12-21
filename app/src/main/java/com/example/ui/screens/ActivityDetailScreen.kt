@@ -190,6 +190,7 @@ fun ActivityDetailScreen(
                         OsmMapView(
                             modifier = Modifier.fillMaxSize(),
                             themeMode = prefs.themeMode,
+                            mapStyle = prefs.mapStyle,
                             primaryPolyline = points,
                             primaryColorArgb = accent.toArgb(),
                             highlightPoint = highlightPoint,

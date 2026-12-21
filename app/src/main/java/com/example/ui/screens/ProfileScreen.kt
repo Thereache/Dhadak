@@ -3,7 +3,9 @@ package com.example.ui.screens
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -56,6 +58,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.db.GearItemEntity
+import com.example.data.map.MapStyle
 import com.example.data.prefs.ThemeMode
 import com.example.data.prefs.UnitSystem
 import com.example.domain.model.GearCategory
@@ -251,6 +254,20 @@ fun ProfileScreen(
                                 onClick = { viewModel.setUnitSystem(unit) },
                                 label = { Text(unit.label) },
                                 modifier = Modifier.testTag("unit_${unit.name.lowercase()}")
+                            )
+                        }
+                    }
+                    Text("Map Style", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        MapStyle.entries.forEach { style ->
+                            FilterChip(
+                                selected = prefs.mapStyle == style,
+                                onClick = { viewModel.setMapStyle(style) },
+                                label = { Text(style.label) },
+                                modifier = Modifier.testTag("profile_map_style_${style.name.lowercase()}")
                             )
                         }
                     }

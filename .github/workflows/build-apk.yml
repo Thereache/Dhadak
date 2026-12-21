@@ -1,44 +1,141 @@
-name: Build Dhadak APK
+name: build
 
 on:
   push:
     branches: [ main, master ]
+    tags: [ 'v*' ]
   pull_request:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
+      - name: Set up JDK 21
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
-          java-version: '17'
-          distribution: 'temurin'
+          distribution: temurin
+          java-version: "21"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Cache Gradle
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.toml', '**/*.kts') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
 
-      - name: Set up Gradle cache
-        uses: gradle/actions/setup-gradle@v4
+      # Manual SDK install matching Ruta's workflow (avoids legacy setup-android tools issue)
+      - name: Download Android cmdline tools
+        run: |
+          mkdir -p "$HOME/android-sdk/cmdline-tools/latest"
+          curl -fsSL -o /tmp/cmdline-tools.zip https://dl.google.com/android/repository/commandlinetools-linux-17093898_latest.zip
+          echo "004febf4fc1c08a429c3a8bb9811ce5b48c69652  /tmp/cmdline-tools.zip" | sha1sum -c -
+          unzip -q /tmp/cmdline-tools.zip -d /tmp/cmdline-extract
+          mv /tmp/cmdline-extract/cmdline-tools/* "$HOME/android-sdk/cmdline-tools/latest/"
+          echo "$HOME/android-sdk/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "ANDROID_HOME=$HOME/android-sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$HOME/android-sdk" >> "$GITHUB_ENV"
+
+      - name: Install Android SDK 37 packages
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "platform-tools"
+
+      - name: Write local.properties
+        run: echo "sdk.dir=${ANDROID_HOME:-$ANDROID_SDK_ROOT}" > local.properties
 
       - name: Ensure Gradle wrapper is executable
-        run: chmod +x ./gradlew || true
+        run: chmod +x ./gradlew
 
-      - name: Run unit tests
-        run: ./gradlew :app:testDebugUnitTest --stacktrace
+      - name: Ensure debug keystore exists for CI
+        run: |
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
 
-      - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug --stacktrace
+      - name: Check signing secret present
+        id: signing
+        env:
+          RELEASE_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$RELEASE_KEYSTORE_B64" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: Upload Dhadak Debug APK
-        uses: actions/upload-artifact@v4
+      - name: Build debug and run unit tests
+        run: ./gradlew :app:assembleDebug :app:testDebugUnitTest --stacktrace
+
+      - name: Decode release keystore
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.signing.outputs.present == 'true'
+        env:
+          RELEASE_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
+        run: echo "$RELEASE_KEYSTORE_B64" | base64 -d > "$GITHUB_WORKSPACE/my-upload-key.jks"
+
+      - name: Build signed release
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.signing.outputs.present == 'true'
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
+          STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: ./gradlew :app:assembleRelease --stacktrace
+
+      - name: Verify release signature
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.signing.outputs.present == 'true'
+        run: |
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | head -1)
+          "$APKSIGNER" verify --print-certs app/build/outputs/apk/release/app-release.apk | sed 's/^Signer.*DN: /Signer DN: /' | head -5
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dhadak-debug-apk
           path: app/build/outputs/apk/debug/*.apk
-          retention-days: 14
+
+      - name: Upload release APK
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.signing.outputs.present == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dhadak-release-apk
+          path: app/build/outputs/apk/release/*.apk
+
+      - name: Lint
+        run: ./gradlew :app:lintDebug --stacktrace
+
+      - name: Print lint errors
+        if: failure()
+        run: |
+          report=app/build/reports/lint-results-debug.sarif
+          if [ -f "$report" ]; then
+            jq -r '.runs[].results[] | select(.level == "error") | "\(.locations[0].physicalLocation.artifactLocation.uri):\(.locations[0].physicalLocation.region.startLine) \(.ruleId) \(.message.text)"' "$report"
+          else
+            echo "no lint SARIF at $report"
+          fi
+
+      - name: Clean up temporary keystore
+        if: always()
+        run: rm -f "$GITHUB_WORKSPACE/my-upload-key.jks"

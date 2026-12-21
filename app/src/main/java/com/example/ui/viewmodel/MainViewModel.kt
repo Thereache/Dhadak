@@ -16,6 +16,8 @@ import com.example.data.db.SegmentEffortEntity
 import com.example.data.db.SplitEntity
 import com.example.data.db.TrackPointEntity
 import com.example.data.gpx.GpxManager
+import com.example.data.map.MapBoundingBox
+import com.example.data.map.MapStyle
 import com.example.data.map.TileDownloadProgress
 import com.example.data.prefs.ThemeMode
 import com.example.data.prefs.UnitSystem
@@ -40,7 +42,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.osmdroid.util.BoundingBox
 
 data class SelectedFollowRoute(
     val id: Long,
@@ -267,9 +268,9 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
-    fun downloadOfflineRegion(name: String, box: BoundingBox, minZoom: Int, maxZoom: Int) {
+    fun downloadOfflineRegion(name: String, box: MapBoundingBox, minZoom: Int, maxZoom: Int, isDark: Boolean = false) {
         viewModelScope.launch {
-            val result = mapManager.downloadRegion(name, box, minZoom, maxZoom)
+            val result = mapManager.downloadRegion(name, box, minZoom, maxZoom, mapStyle = preferences.value.mapStyle, isDark = isDark)
             result.onSuccess { region ->
                 repo.saveOfflineRegion(region)
                 refreshCacheSize()
@@ -414,6 +415,10 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     }
     fun setDefaultSport(sport: SportType) = viewModelScope.launch { prefsRepo.updateDefaultSport(sport.code) }
     fun setBodyWeight(weightKg: Double) = viewModelScope.launch { prefsRepo.updateBodyWeight(weightKg) }
+    fun setMapStyle(style: MapStyle) = viewModelScope.launch {
+        prefsRepo.updateMapStyle(style)
+        emitMessage("Map style: ${style.label}")
+    }
 
     class Factory(private val container: AppContainer) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")

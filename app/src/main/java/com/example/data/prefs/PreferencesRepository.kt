@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.data.map.MapStyle
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -38,7 +39,8 @@ data class UserPreferences(
     val weeklyDistanceGoalKm: Double = 25.0,
     val weeklyTimeGoalMinutes: Double = 180.0,
     val defaultSport: String = "RUN",
-    val bodyWeightKg: Double = 70.0
+    val bodyWeightKg: Double = 70.0,
+    val mapStyle: MapStyle = MapStyle.AUTO
 )
 
 class PreferencesRepository(private val context: Context) {
@@ -57,6 +59,7 @@ class PreferencesRepository(private val context: Context) {
         val WEEKLY_TIME_GOAL_MIN = doublePreferencesKey("weekly_time_goal_min")
         val DEFAULT_SPORT = stringPreferencesKey("default_sport")
         val BODY_WEIGHT_KG = doublePreferencesKey("body_weight_kg")
+        val MAP_STYLE = stringPreferencesKey("map_style")
     }
 
     val preferences: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
@@ -75,7 +78,8 @@ class PreferencesRepository(private val context: Context) {
             weeklyDistanceGoalKm = prefs[Keys.WEEKLY_DISTANCE_GOAL_KM] ?: 25.0,
             weeklyTimeGoalMinutes = prefs[Keys.WEEKLY_TIME_GOAL_MIN] ?: 180.0,
             defaultSport = prefs[Keys.DEFAULT_SPORT] ?: "RUN",
-            bodyWeightKg = prefs[Keys.BODY_WEIGHT_KG] ?: 70.0
+            bodyWeightKg = prefs[Keys.BODY_WEIGHT_KG] ?: 70.0,
+            mapStyle = MapStyle.fromName(prefs[Keys.MAP_STYLE])
         )
     }
 
@@ -128,6 +132,10 @@ class PreferencesRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.BODY_WEIGHT_KG] = weightKg.coerceIn(25.0, 250.0) }
     }
 
+    suspend fun updateMapStyle(style: MapStyle) {
+        context.dataStore.edit { it[Keys.MAP_STYLE] = style.name }
+    }
+
     suspend fun restoreAll(prefs: UserPreferences) {
         context.dataStore.edit {
             it[Keys.ATHLETE_NAME] = prefs.athleteName
@@ -143,6 +151,7 @@ class PreferencesRepository(private val context: Context) {
             it[Keys.WEEKLY_TIME_GOAL_MIN] = prefs.weeklyTimeGoalMinutes
             it[Keys.DEFAULT_SPORT] = prefs.defaultSport
             it[Keys.BODY_WEIGHT_KG] = prefs.bodyWeightKg
+            it[Keys.MAP_STYLE] = prefs.mapStyle.name
         }
     }
 }

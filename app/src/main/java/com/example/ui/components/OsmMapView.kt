@@ -1,218 +1,474 @@
 package com.example.ui.components
 
 import android.graphics.Color as AndroidColor
-import android.graphics.ColorMatrix
-import android.graphics.ColorMatrixColorFilter
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.data.map.MapBoundingBox
+import com.example.data.map.MapStyle
 import com.example.data.prefs.ThemeMode
 import com.example.domain.model.SimplePoint
-import org.osmdroid.events.MapListener
-import org.osmdroid.events.ScrollEvent
-import org.osmdroid.events.ZoomEvent
-import org.osmdroid.tileprovider.tilesource.TileSourceFactory
-import org.osmdroid.util.BoundingBox
-import org.osmdroid.util.GeoPoint
-import org.osmdroid.views.CustomZoomButtonsController
-import org.osmdroid.views.MapView
-import org.osmdroid.views.overlay.Marker
-import org.osmdroid.views.overlay.Polyline
-import org.osmdroid.views.overlay.mylocation.GpsMyLocationProvider
-import org.osmdroid.views.overlay.mylocation.MyLocationNewOverlay
+import kotlinx.coroutines.delay
+import org.maplibre.android.MapLibre
+import org.maplibre.android.camera.CameraPosition
+import org.maplibre.android.camera.CameraUpdateFactory
+import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.geometry.LatLngBounds
+import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.MapView
+import org.maplibre.android.style.layers.CircleLayer
+import org.maplibre.android.style.layers.LineLayer
+import org.maplibre.android.style.layers.Property
+import org.maplibre.android.style.layers.PropertyFactory
+import org.maplibre.android.style.sources.GeoJsonSource
+import org.maplibre.geojson.Feature
+import org.maplibre.geojson.FeatureCollection
+import org.maplibre.geojson.LineString
+import org.maplibre.geojson.Point
+
+private const val NOW_SOURCE = "dhadak-now"
+private const val NOW_HALO_LAYER = "dhadak-now-halo"
+private const val NOW_LAYER = "dhadak-now-dot"
+private const val ROUTE_SOURCE = "dhadak-route"
+private const val ROUTE_CASING_LAYER = "dhadak-route-casing"
+private const val ROUTE_LAYER = "dhadak-route-line"
+private const val FOLLOW_SOURCE = "dhadak-follow"
+private const val FOLLOW_LAYER = "dhadak-follow-line"
+private const val BREAK_SOURCE = "dhadak-breaks"
+private const val BREAK_LAYER = "dhadak-breaks-layer"
+private const val MARKER_SOURCE = "dhadak-markers"
+private const val MARKER_LAYER = "dhadak-markers-layer"
+
+private val FALLBACK_CENTER = LatLng(23.0225, 72.5714)
 
 /**
- * Reusable OpenStreetMap Compose wrapper backed by osmdroid with automatic local caching,
- * dark-mode tile inversion filter, route/segment overlays, and bounding box reporting.
+ * MapLibre vector OpenStreetMap view adapted from Ruta (com.omersusin.ruta).
+ * Uses OpenFreeMap Positron in light mode and bundled map_style_dark.json in dark mode
+ * with zero API key and zero "Access blocked" tile issues.
  */
 @Composable
 fun OsmMapView(
     modifier: Modifier = Modifier,
     themeMode: ThemeMode = ThemeMode.SYSTEM,
+    mapStyle: MapStyle = MapStyle.AUTO,
     primaryPolyline: List<SimplePoint> = emptyList(),
     primaryColorArgb: Int = AndroidColor.parseColor("#FC4C02"),
     secondaryPolyline: List<SimplePoint> = emptyList(),
     secondaryColorArgb: Int = AndroidColor.parseColor("#1E3A5F"),
     highlightPoint: SimplePoint? = null,
     centerPoint: SimplePoint? = null,
-    defaultZoom: Double = 14.5,
+    defaultZoom: Double = 14.0,
     followCenter: Boolean = false,
     showMyLocation: Boolean = false,
     fitBoundsOnData: Boolean = false,
     interactive: Boolean = true,
-    onBoundsChanged: ((BoundingBox, Double) -> Unit)? = null
+    onBoundsChanged: ((MapBoundingBox, Double) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val uriHandler = LocalUriHandler.current
+
     val isDark = when (themeMode) {
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
         ThemeMode.LIGHT -> false
         ThemeMode.DARK -> true
     }
+    val styleUri = mapStyle.resolveStyleUri(isDark)
+    val casingColorArgb = if (isDark) AndroidColor.parseColor("#121316") else AndroidColor.WHITE
+    val breakColorArgb = AndroidColor.parseColor("#EAB308")
 
-    // Subtle dark filter so bright OSM tiles blend comfortably at night
-    val darkMatrix = remember {
-        ColorMatrix(
-            floatArrayOf(
-                -0.86f, 0f, 0f, 0f, 232f,
-                0f, -0.86f, 0f, 0f, 234f,
-                0f, 0f, -0.82f, 0f, 240f,
-                0f, 0f, 0f, 1f, 0f
-            )
-        )
+    var retryKey by remember { mutableIntStateOf(0) }
+    val mapView = remember(retryKey) {
+        MapLibre.getInstance(context.applicationContext)
+        MapView(context).apply { onCreate(null) }
     }
 
-    val mapView = remember {
-        MapView(context).apply {
-            setTileSource(TileSourceFactory.MAPNIK)
-            setMultiTouchControls(interactive)
-            zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
-            minZoomLevel = 3.0
-            maxZoomLevel = 19.0
-            // Neutral default starting point (Ahmedabad region if no GPS fix yet)
-            controller.setZoom(defaultZoom)
-            controller.setCenter(GeoPoint(23.0225, 72.5714))
-        }
-    }
+    var libreMap by remember(mapView) { mutableStateOf<MapLibreMap?>(null) }
+    var styleLoaded by remember(mapView, styleUri) { mutableStateOf(false) }
+    var showLoadError by remember(mapView, styleUri) { mutableStateOf(false) }
+    var centeredOnce by remember(mapView) { mutableStateOf(false) }
+    var lastFittedCount by remember(mapView) { mutableIntStateOf(-1) }
 
-    val locationOverlay = remember(showMyLocation) {
-        if (showMyLocation) {
-            MyLocationNewOverlay(GpsMyLocationProvider(context), mapView).apply {
-                enableMyLocation()
-            }
-        } else null
-    }
+    var nowSource by remember(mapView, styleUri) { mutableStateOf<GeoJsonSource?>(null) }
+    var routeSource by remember(mapView, styleUri) { mutableStateOf<GeoJsonSource?>(null) }
+    var followSource by remember(mapView, styleUri) { mutableStateOf<GeoJsonSource?>(null) }
+    var breakSource by remember(mapView, styleUri) { mutableStateOf<GeoJsonSource?>(null) }
+    var markerSource by remember(mapView, styleUri) { mutableStateOf<GeoJsonSource?>(null) }
+
+    val currentBoundsCallback by rememberUpdatedState(onBoundsChanged)
+    val currentCenterPoint by rememberUpdatedState(centerPoint)
 
     DisposableEffect(lifecycleOwner, mapView) {
+        var started = false
+        var resumed = false
+        var destroyed = false
+
+        fun syncStart() {
+            if (!started && !destroyed) {
+                mapView.onStart()
+                started = true
+            }
+        }
+        fun syncResume() {
+            syncStart()
+            if (!resumed && !destroyed) {
+                mapView.onResume()
+                resumed = true
+            }
+        }
+        fun syncPause() {
+            if (resumed && !destroyed) {
+                mapView.onPause()
+                resumed = false
+            }
+        }
+        fun syncStop() {
+            syncPause()
+            if (started && !destroyed) {
+                mapView.onStop()
+                started = false
+            }
+        }
+        fun syncDestroy() {
+            if (!destroyed) {
+                syncStop()
+                mapView.onDestroy()
+                destroyed = true
+            }
+        }
+
+        val currentState = lifecycleOwner.lifecycle.currentState
+        if (currentState.isAtLeast(Lifecycle.State.STARTED)) syncStart()
+        if (currentState.isAtLeast(Lifecycle.State.RESUMED)) syncResume()
+
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> {
-                    mapView.onResume()
-                    locationOverlay?.enableMyLocation()
-                }
-                Lifecycle.Event.ON_PAUSE -> {
-                    locationOverlay?.disableMyLocation()
-                    mapView.onPause()
-                }
+                Lifecycle.Event.ON_START -> syncStart()
+                Lifecycle.Event.ON_RESUME -> syncResume()
+                Lifecycle.Event.ON_PAUSE -> syncPause()
+                Lifecycle.Event.ON_STOP -> syncStop()
+                Lifecycle.Event.ON_DESTROY -> syncDestroy()
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            locationOverlay?.disableMyLocation()
-            mapView.onDetach()
+            syncDestroy()
         }
     }
 
-    AndroidView(
-        modifier = modifier,
-        factory = {
-            if (onBoundsChanged != null) {
-                mapView.addMapListener(object : MapListener {
-                    override fun onScroll(event: ScrollEvent?): Boolean {
-                        onBoundsChanged(mapView.boundingBox, mapView.zoomLevelDouble)
-                        return false
-                    }
-
-                    override fun onZoom(event: ZoomEvent?): Boolean {
-                        onBoundsChanged(mapView.boundingBox, mapView.zoomLevelDouble)
-                        return false
-                    }
-                })
+    LaunchedEffect(mapView, styleUri) {
+        showLoadError = false
+        styleLoaded = false
+        mapView.getMapAsync { map ->
+            libreMap = map
+            map.uiSettings.apply {
+                isAttributionEnabled = false
+                isLogoEnabled = false
+                isCompassEnabled = false
+                isScrollGesturesEnabled = interactive
+                isZoomGesturesEnabled = interactive
+                isRotateGesturesEnabled = interactive
+                isTiltGesturesEnabled = false
             }
-            mapView
-        },
-        update = { mv ->
-            mv.setMultiTouchControls(interactive)
-            mv.overlayManager.tilesOverlay.setColorFilter(
-                if (isDark) ColorMatrixColorFilter(darkMatrix) else null
-            )
 
-            mv.overlays.clear()
+            map.addOnCameraIdleListener {
+                val region = map.projection.visibleRegion.latLngBounds
+                currentBoundsCallback?.invoke(
+                    MapBoundingBox(
+                        north = region.latitudeNorth,
+                        south = region.latitudeSouth,
+                        east = region.longitudeEast,
+                        west = region.longitudeWest
+                    ),
+                    map.cameraPosition.zoom
+                )
+            }
 
-            if (secondaryPolyline.size >= 2) {
-                val secLine = Polyline(mv).apply {
-                    setPoints(secondaryPolyline.map { GeoPoint(it.latitude, it.longitude) })
-                    outlinePaint.color = secondaryColorArgb
-                    outlinePaint.strokeWidth = 9f
-                    outlinePaint.isAntiAlias = true
+            map.setStyle(styleUri) { style ->
+                val fSrc = GeoJsonSource(FOLLOW_SOURCE, FeatureCollection.fromFeatures(emptyList()))
+                style.addSource(fSrc)
+                followSource = fSrc
+                style.addLayer(
+                    LineLayer(FOLLOW_LAYER, FOLLOW_SOURCE).withProperties(
+                        PropertyFactory.lineColor(secondaryColorArgb),
+                        PropertyFactory.lineWidth(5f),
+                        PropertyFactory.lineOpacity(0.75f),
+                        PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                        PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
+                    )
+                )
+
+                val rSrc = GeoJsonSource(ROUTE_SOURCE, FeatureCollection.fromFeatures(emptyList()))
+                style.addSource(rSrc)
+                routeSource = rSrc
+                style.addLayer(
+                    LineLayer(ROUTE_CASING_LAYER, ROUTE_SOURCE).withProperties(
+                        PropertyFactory.lineColor(casingColorArgb),
+                        PropertyFactory.lineWidth(9f),
+                        PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                        PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
+                    )
+                )
+                style.addLayer(
+                    LineLayer(ROUTE_LAYER, ROUTE_SOURCE).withProperties(
+                        PropertyFactory.lineColor(primaryColorArgb),
+                        PropertyFactory.lineWidth(4.5f),
+                        PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                        PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
+                    )
+                )
+
+                val bSrc = GeoJsonSource(BREAK_SOURCE, FeatureCollection.fromFeatures(emptyList()))
+                style.addSource(bSrc)
+                breakSource = bSrc
+                style.addLayer(
+                    CircleLayer(BREAK_LAYER, BREAK_SOURCE).withProperties(
+                        PropertyFactory.circleRadius(6.5f),
+                        PropertyFactory.circleColor(breakColorArgb),
+                        PropertyFactory.circleStrokeColor(casingColorArgb),
+                        PropertyFactory.circleStrokeWidth(2f)
+                    )
+                )
+
+                val mSrc = GeoJsonSource(MARKER_SOURCE, FeatureCollection.fromFeatures(emptyList()))
+                style.addSource(mSrc)
+                markerSource = mSrc
+                style.addLayer(
+                    CircleLayer(MARKER_LAYER, MARKER_SOURCE).withProperties(
+                        PropertyFactory.circleRadius(8f),
+                        PropertyFactory.circleColor(primaryColorArgb),
+                        PropertyFactory.circleStrokeColor(casingColorArgb),
+                        PropertyFactory.circleStrokeWidth(2.5f)
+                    )
+                )
+
+                val nSrc = GeoJsonSource(NOW_SOURCE, FeatureCollection.fromFeatures(emptyList()))
+                style.addSource(nSrc)
+                nowSource = nSrc
+                style.addLayer(
+                    CircleLayer(NOW_HALO_LAYER, NOW_SOURCE).withProperties(
+                        PropertyFactory.circleRadius(14f),
+                        PropertyFactory.circleColor(primaryColorArgb),
+                        PropertyFactory.circleOpacity(0.22f)
+                    )
+                )
+                style.addLayer(
+                    CircleLayer(NOW_LAYER, NOW_SOURCE).withProperties(
+                        PropertyFactory.circleRadius(7f),
+                        PropertyFactory.circleColor(primaryColorArgb),
+                        PropertyFactory.circleStrokeColor(casingColorArgb),
+                        PropertyFactory.circleStrokeWidth(2.5f)
+                    )
+                )
+
+                if (!centeredOnce) {
+                    val target = currentCenterPoint?.let { LatLng(it.latitude, it.longitude) } ?: FALLBACK_CENTER
+                    map.cameraPosition = CameraPosition.Builder()
+                        .target(target)
+                        .zoom(defaultZoom)
+                        .build()
+                    if (currentCenterPoint != null) centeredOnce = true
                 }
-                mv.overlays.add(secLine)
-            }
 
-            if (primaryPolyline.size >= 2) {
-                // Break polyline cleanly across paused segments
-                val segments = mutableListOf<MutableList<GeoPoint>>()
-                var current = mutableListOf<GeoPoint>()
+                styleLoaded = true
+                showLoadError = false
+            }
+        }
+    }
+
+    // Ruta-style 12-second load watchdog with retry action
+    LaunchedEffect(mapView, styleUri) {
+        delay(12_000L)
+        if (!styleLoaded) showLoadError = true
+    }
+
+    Box(modifier = modifier) {
+        AndroidView(
+            factory = { mapView },
+            modifier = Modifier.fillMaxSize(),
+            update = {
+                val map = libreMap ?: return@AndroidView
+                if (!styleLoaded) return@AndroidView
+
+                // Split primary route cleanly across paused breaks
+                val segments = mutableListOf<MutableList<Point>>()
+                val breakPoints = mutableListOf<Point>()
+                var currentSeg = mutableListOf<Point>()
                 for (pt in primaryPolyline) {
                     if (pt.isPausedSegment) {
-                        if (current.size >= 2) segments.add(current)
-                        current = mutableListOf()
+                        if (currentSeg.size >= 2) segments.add(currentSeg)
+                        breakPoints.add(Point.fromLngLat(pt.longitude, pt.latitude))
+                        currentSeg = mutableListOf()
                     } else {
-                        current.add(GeoPoint(pt.latitude, pt.longitude))
+                        currentSeg.add(Point.fromLngLat(pt.longitude, pt.latitude))
                     }
                 }
-                if (current.size >= 2) segments.add(current)
+                if (currentSeg.size >= 2) segments.add(currentSeg)
 
-                for (seg in segments) {
-                    val line = Polyline(mv).apply {
-                        setPoints(seg)
-                        outlinePaint.color = primaryColorArgb
-                        outlinePaint.strokeWidth = 11f
-                        outlinePaint.isAntiAlias = true
+                routeSource?.setGeoJson(
+                    FeatureCollection.fromFeatures(
+                        segments.map { Feature.fromGeometry(LineString.fromLngLats(it)) }
+                    )
+                )
+                breakSource?.setGeoJson(
+                    FeatureCollection.fromFeatures(
+                        breakPoints.map { Feature.fromGeometry(it) }
+                    )
+                )
+
+                if (secondaryPolyline.size >= 2) {
+                    followSource?.setGeoJson(
+                        FeatureCollection.fromFeatures(
+                            listOf(
+                                Feature.fromGeometry(
+                                    LineString.fromLngLats(secondaryPolyline.map { Point.fromLngLat(it.longitude, it.latitude) })
+                                )
+                            )
+                        )
+                    )
+                } else {
+                    followSource?.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
+                }
+
+                val markers = buildList {
+                    if (primaryPolyline.size >= 2) {
+                        add(Point.fromLngLat(primaryPolyline.first().longitude, primaryPolyline.first().latitude))
                     }
-                    mv.overlays.add(line)
-                }
-
-                // Start marker dot
-                val startMarker = Marker(mv).apply {
-                    position = GeoPoint(primaryPolyline.first().latitude, primaryPolyline.first().longitude)
-                    title = "Start"
-                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                }
-                mv.overlays.add(startMarker)
-            }
-
-            if (highlightPoint != null) {
-                val m = Marker(mv).apply {
-                    position = GeoPoint(highlightPoint.latitude, highlightPoint.longitude)
-                    title = "Selected"
-                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
-                }
-                mv.overlays.add(m)
-            }
-
-            if (locationOverlay != null) {
-                mv.overlays.add(locationOverlay)
-            }
-
-            when {
-                fitBoundsOnData && primaryPolyline.size >= 2 -> {
-                    val box = BoundingBox.fromGeoPointsSafe(primaryPolyline.map { GeoPoint(it.latitude, it.longitude) })
-                    mv.post {
-                        runCatching { mv.zoomToBoundingBox(box, true, 64) }
+                    highlightPoint?.let {
+                        add(Point.fromLngLat(it.longitude, it.latitude))
                     }
                 }
-                fitBoundsOnData && secondaryPolyline.size >= 2 -> {
-                    val box = BoundingBox.fromGeoPointsSafe(secondaryPolyline.map { GeoPoint(it.latitude, it.longitude) })
-                    mv.post {
-                        runCatching { mv.zoomToBoundingBox(box, true, 64) }
+                markerSource?.setGeoJson(
+                    FeatureCollection.fromFeatures(markers.map { Feature.fromGeometry(it) })
+                )
+
+                if (centerPoint != null) {
+                    nowSource?.setGeoJson(
+                        FeatureCollection.fromFeatures(
+                            listOf(Feature.fromGeometry(Point.fromLngLat(centerPoint.longitude, centerPoint.latitude)))
+                        )
+                    )
+                    if (followCenter || !centeredOnce) {
+                        centeredOnce = true
+                        map.animateCamera(
+                            CameraUpdateFactory.newLatLngZoom(
+                                LatLng(centerPoint.latitude, centerPoint.longitude),
+                                if (map.cameraPosition.zoom < 12.0) 15.0 else map.cameraPosition.zoom
+                            ),
+                            320
+                        )
+                    }
+                } else if (showMyLocation) {
+                    // Keep nowSource empty until a real GPS fix arrives
+                    nowSource?.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
+                }
+
+                val dataToFit = when {
+                    fitBoundsOnData && primaryPolyline.size >= 2 -> primaryPolyline
+                    fitBoundsOnData && secondaryPolyline.size >= 2 -> secondaryPolyline
+                    else -> emptyList()
+                }
+                if (dataToFit.size >= 2 && dataToFit.size != lastFittedCount) {
+                    lastFittedCount = dataToFit.size
+                    val builder = LatLngBounds.Builder()
+                    dataToFit.forEach { builder.include(LatLng(it.latitude, it.longitude)) }
+                    runCatching {
+                        map.moveCamera(CameraUpdateFactory.newLatLngBounds(builder.build(), 64))
                     }
                 }
-                followCenter && centerPoint != null -> {
-                    mv.controller.animateTo(GeoPoint(centerPoint.latitude, centerPoint.longitude))
-                }
             }
+        )
 
-            mv.invalidate()
+        // Ruta-style minimal OSM attribution chip (48.dp touch target)
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .minimumInteractiveComponentSize()
+                .clickable {
+                    runCatching { uriHandler.openUri("https://www.openstreetmap.org/copyright") }
+                }
+                .padding(8.dp),
+            contentAlignment = Alignment.TopStart
+        ) {
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Text(
+                    text = mapStyle.attribution,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                )
+            }
         }
-    )
+
+        if (showLoadError && !styleLoaded) {
+            Card(
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 32.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = "Map could not load",
+                        style = MaterialTheme.typography.titleMedium,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "Check your connection or switch map style and try again.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Button(onClick = { retryKey++ }) {
+                        Text("Try again")
+                    }
+                }
+            }
+        }
+    }
 }

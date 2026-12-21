@@ -3,7 +3,10 @@ package com.example.ui.screens
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -30,6 +33,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -56,6 +60,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.db.SavedRouteEntity
+import com.example.data.map.MapBoundingBox
+import com.example.data.map.MapStyle
+import com.example.data.prefs.ThemeMode
 import com.example.domain.model.SportType
 import com.example.domain.util.Formatters
 import com.example.domain.util.GeoMath
@@ -63,7 +70,6 @@ import com.example.ui.components.OsmMapView
 import com.example.ui.components.sportIcon
 import com.example.ui.theme.TelemetryStyleSmall
 import com.example.ui.viewmodel.MainViewModel
-import org.osmdroid.util.BoundingBox
 
 @Composable
 fun MapsScreen(
@@ -79,8 +85,13 @@ fun MapsScreen(
     val cacheSizeBytes by viewModel.cacheSizeBytes.collectAsStateWithLifecycle()
 
     var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab) }
-    var currentBox by remember { mutableStateOf<BoundingBox?>(null) }
+    var currentBox by remember { mutableStateOf<MapBoundingBox?>(null) }
     var currentZoom by remember { mutableStateOf(13.5) }
+    val isDark = when (prefs.themeMode) {
+        ThemeMode.SYSTEM -> isSystemInDarkTheme()
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+    }
     var previewRoute by remember { mutableStateOf<SavedRouteEntity?>(null) }
     var showDownloadDialog by remember { mutableStateOf(false) }
     var exportRouteTarget by remember { mutableStateOf<SavedRouteEntity?>(null) }
@@ -159,6 +170,7 @@ fun MapsScreen(
                 OsmMapView(
                     modifier = Modifier.fillMaxSize(),
                     themeMode = prefs.themeMode,
+                    mapStyle = prefs.mapStyle,
                     primaryPolyline = previewPoints,
                     showMyLocation = true,
                     fitBoundsOnData = previewPoints.size >= 2,
@@ -194,6 +206,24 @@ fun MapsScreen(
                 Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("Save Area")
+            }
+        }
+
+        // Quick Map Style Selector (switch between OSM layers / Topo / World Street anytime)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            MapStyle.entries.forEach { style ->
+                FilterChip(
+                    selected = prefs.mapStyle == style,
+                    onClick = { viewModel.setMapStyle(style) },
+                    label = { Text(style.label) },
+                    modifier = Modifier.testTag("map_style_${style.name.lowercase()}")
+                )
             }
         }
 
@@ -432,13 +462,13 @@ fun MapsScreen(
         var regionName by remember { mutableStateOf("Home Area") }
         var minZoom by remember { mutableStateOf(12f) }
         var maxZoom by remember { mutableStateOf(15f) }
-        val activeBox = currentBox ?: BoundingBox(23.08, 72.64, 22.96, 72.50)
+        val activeBox = currentBox ?: MapBoundingBox(north = 23.08, east = 72.64, south = 22.96, west = 72.50)
         val estimated = remember(activeBox, minZoom, maxZoom) {
             GeoMath.estimateOsmTiles(
-                activeBox.latNorth,
-                activeBox.latSouth,
-                activeBox.lonEast,
-                activeBox.lonWest,
+                activeBox.north,
+                activeBox.south,
+                activeBox.east,
+                activeBox.west,
                 minZoom.toInt(),
                 maxZoom.toInt().coerceAtLeast(minZoom.toInt())
             )
@@ -487,7 +517,8 @@ fun MapsScreen(
                         name = regionName.trim().ifEmpty { "Offline Region" },
                         box = activeBox,
                         minZoom = minZoom.toInt(),
-                        maxZoom = maxZoom.toInt().coerceAtLeast(minZoom.toInt())
+                        maxZoom = maxZoom.toInt().coerceAtLeast(minZoom.toInt()),
+                        isDark = isDark
                     )
                 }) {
                     Text("Download")

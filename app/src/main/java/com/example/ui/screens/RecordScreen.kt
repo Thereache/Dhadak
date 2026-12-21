@@ -151,6 +151,7 @@ fun RecordScreen(
         OsmMapView(
             modifier = Modifier.fillMaxSize(),
             themeMode = prefs.themeMode,
+            mapStyle = prefs.mapStyle,
             primaryPolyline = liveState.trackPoints,
             secondaryPolyline = activeRoutePts,
             secondaryColorArgb = AndroidColor.parseColor("#1E3A5F"),

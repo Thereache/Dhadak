@@ -1,0 +1,33 @@
+package com.example.data.map
+
+/**
+ * OpenFreeMap vector tile styles used by MapLibre (same keyless stack as Ruta).
+ * Positron matches light mode; bundled map_style_dark.json matches dark mode.
+ */
+enum class MapStyle(
+    val label: String,
+    val styleUri: String,
+    val attribution: String
+) {
+    AUTO("Ruta Auto", "https://tiles.openfreemap.org/styles/positron", "© OpenStreetMap"),
+    LIBERTY("Liberty", "https://tiles.openfreemap.org/styles/liberty", "© OpenStreetMap"),
+    BRIGHT("Bright", "https://tiles.openfreemap.org/styles/bright", "© OpenStreetMap"),
+    DARK("Dark", "asset://map_style_dark.json", "© OpenStreetMap");
+
+    fun resolveStyleUri(isDark: Boolean): String = when (this) {
+        AUTO -> if (isDark) "asset://map_style_dark.json" else "https://tiles.openfreemap.org/styles/positron"
+        else -> styleUri
+    }
+
+    companion object {
+        fun fromName(name: String?): MapStyle =
+            entries.firstOrNull { it.name == name } ?: AUTO
+    }
+}
+
+data class MapBoundingBox(
+    val north: Double,
+    val south: Double,
+    val east: Double,
+    val west: Double
+)

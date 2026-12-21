@@ -1,0 +1,424 @@
+package com.example.ui.viewmodel
+
+import android.content.Context
+import android.net.Uri
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.example.AppContainer
+import com.example.data.db.ActivityEntity
+import com.example.data.db.GearItemEntity
+import com.example.data.db.LocalSegmentEntity
+import com.example.data.db.OfflineMapRegionEntity
+import com.example.data.db.PersonalRecordEntity
+import com.example.data.db.SavedRouteEntity
+import com.example.data.db.SegmentEffortEntity
+import com.example.data.db.SplitEntity
+import com.example.data.db.TrackPointEntity
+import com.example.data.gpx.GpxManager
+import com.example.data.map.TileDownloadProgress
+import com.example.data.prefs.ThemeMode
+import com.example.data.prefs.UnitSystem
+import com.example.data.prefs.UserPreferences
+import com.example.domain.model.GearCategory
+import com.example.domain.model.LiveTrackingState
+import com.example.domain.model.ProgressSnapshot
+import com.example.domain.model.SimplePoint
+import com.example.domain.model.SportType
+import com.example.domain.util.GeoMath
+import com.example.domain.util.WorkoutAnalyzer
+import com.example.service.TrackingService
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.osmdroid.util.BoundingBox
+
+data class SelectedFollowRoute(
+    val id: Long,
+    val name: String,
+    val pointsJson: String,
+    val points: List<SimplePoint>
+)
+
+class MainViewModel(private val container: AppContainer) : ViewModel() {
+
+    private val repo = container.repository
+    private val prefsRepo = container.preferencesRepository
+    private val mapManager = container.offlineMapManager
+
+    val preferences: StateFlow<UserPreferences> = prefsRepo.preferences
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserPreferences())
+
+    val activities: StateFlow<List<ActivityEntity>> = repo.activities
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val routes: StateFlow<List<SavedRouteEntity>> = repo.routes
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val segments: StateFlow<List<LocalSegmentEntity>> = repo.segments
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val allSegmentEfforts: StateFlow<List<SegmentEffortEntity>> = repo.allSegmentEfforts
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val personalRecords: StateFlow<List<PersonalRecordEntity>> = repo.personalRecords
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val gearItems: StateFlow<List<GearItemEntity>> = repo.gearItems
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val offlineRegions: StateFlow<List<OfflineMapRegionEntity>> = repo.offlineRegions
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val progressSnapshot: StateFlow<ProgressSnapshot> = repo.activities
+        .map { WorkoutAnalyzer.computeProgressSnapshot(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ProgressSnapshot())
+
+    val liveTrackingState: StateFlow<LiveTrackingState> = TrackingService.trackingState
+
+    val tileDownloadProgress: StateFlow<TileDownloadProgress> = mapManager.downloadProgress
+
+    private val _selectedFollowRoute = MutableStateFlow<SelectedFollowRoute?>(null)
+    val selectedFollowRoute: StateFlow<SelectedFollowRoute?> = _selectedFollowRoute.asStateFlow()
+
+    private val _cacheSizeBytes = MutableStateFlow(0L)
+    val cacheSizeBytes: StateFlow<Long> = _cacheSizeBytes.asStateFlow()
+
+    private val _uiMessages = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val uiMessages: SharedFlow<String> = _uiMessages.asSharedFlow()
+
+    init {
+        refreshCacheSize()
+    }
+
+    fun emitMessage(message: String) {
+        _uiMessages.tryEmit(message)
+    }
+
+    fun refreshCacheSize() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _cacheSizeBytes.value = mapManager.getCacheSizeBytes()
+        }
+    }
+
+    fun selectFollowRoute(route: SavedRouteEntity?) {
+        _selectedFollowRoute.value = route?.let {
+            SelectedFollowRoute(
+                id = it.id,
+                name = it.name,
+                pointsJson = it.pointsJson,
+                points = GeoMath.jsonToPoints(it.pointsJson)
+            )
+        }
+    }
+
+    fun clearFollowRoute() {
+        _selectedFollowRoute.value = null
+    }
+
+    fun observeActivity(id: Long) = repo.observeActivity(id)
+    fun observeTrackPoints(id: Long) = repo.observeTrackPoints(id)
+    fun observeSplits(id: Long) = repo.observeSplits(id)
+    fun observeEffortsForActivity(id: Long) = repo.observeSegmentEffortsForActivity(id)
+    fun observeEffortsForSegment(id: Long) = repo.observeEffortsForSegment(id)
+
+    fun finishAndSaveWorkout(
+        context: Context,
+        title: String,
+        notes: String,
+        effortRating: Int,
+        gearId: Long?,
+        onSaved: (Long) -> Unit
+    ) {
+        val snapshot = liveTrackingState.value
+        TrackingService.stop(context)
+        viewModelScope.launch {
+            if (snapshot.trackPoints.size < 2 && snapshot.distanceMeters < 10.0) {
+                TrackingService.resetState()
+                emitMessage("Workout too short to save.")
+                return@launch
+            }
+            val now = System.currentTimeMillis()
+            val id = repo.saveRecordedActivity(
+                title = title,
+                notes = notes,
+                sport = snapshot.sport,
+                startTimeMs = if (snapshot.startTimeMs > 0L) snapshot.startTimeMs else now - snapshot.elapsedMillis,
+                endTimeMs = now,
+                elapsedMillis = snapshot.elapsedMillis.coerceAtLeast(1000L),
+                movingMillis = snapshot.movingMillis.coerceAtLeast(1000L),
+                distanceMeters = snapshot.distanceMeters,
+                elevationGainMeters = snapshot.elevationGainMeters,
+                elevationLossMeters = snapshot.elevationLossMeters,
+                avgSpeedMps = snapshot.averageSpeedMps,
+                maxSpeedMps = snapshot.maxSpeedMps,
+                effortRating = effortRating,
+                gearId = gearId ?: snapshot.gearId,
+                points = snapshot.trackPoints.ifEmpty {
+                    listOfNotNull(snapshot.lastPoint)
+                }
+            )
+            TrackingService.resetState()
+            clearFollowRoute()
+            emitMessage("Workout saved offline.")
+            onSaved(id)
+        }
+    }
+
+    fun discardWorkout(context: Context) {
+        TrackingService.stop(context)
+        TrackingService.resetState()
+        emitMessage("Workout discarded.")
+    }
+
+    fun updateActivity(activity: ActivityEntity) {
+        viewModelScope.launch {
+            repo.updateActivity(activity)
+            emitMessage("Activity updated.")
+        }
+    }
+
+    fun deleteActivity(id: Long, onDeleted: () -> Unit = {}) {
+        viewModelScope.launch {
+            repo.deleteActivity(id)
+            emitMessage("Activity deleted.")
+            onDeleted()
+        }
+    }
+
+    fun saveActivityAsRoute(activity: ActivityEntity) {
+        viewModelScope.launch {
+            repo.saveActivityAsRoute(activity)
+            emitMessage("Saved to Routes.")
+        }
+    }
+
+    fun deleteRoute(route: SavedRouteEntity) {
+        viewModelScope.launch {
+            if (_selectedFollowRoute.value?.id == route.id) clearFollowRoute()
+            repo.deleteRoute(route)
+            emitMessage("Route removed.")
+        }
+    }
+
+    fun createSegmentFromActivity(
+        name: String,
+        activity: ActivityEntity,
+        startFraction: Float,
+        endFraction: Float
+    ) {
+        viewModelScope.launch {
+            val id = repo.createSegmentFromActivity(name, activity, startFraction, endFraction)
+            if (id != null) {
+                emitMessage("Segment \"$name\" created & matched.")
+            } else {
+                emitMessage("Select a longer slice (at least 100 m).")
+            }
+        }
+    }
+
+    fun deleteSegment(segment: LocalSegmentEntity) {
+        viewModelScope.launch {
+            repo.deleteSegment(segment)
+            emitMessage("Segment deleted.")
+        }
+    }
+
+    fun saveGear(
+        id: Long = 0L,
+        name: String,
+        brandModel: String,
+        category: GearCategory,
+        initialDistanceMeters: Double,
+        maxDistanceMeters: Double,
+        isDefault: Boolean,
+        isRetired: Boolean,
+        notes: String
+    ) {
+        viewModelScope.launch {
+            repo.saveGear(
+                id = id,
+                name = name,
+                brandModel = brandModel,
+                category = category,
+                initialDistanceMeters = initialDistanceMeters,
+                maxDistanceMeters = maxDistanceMeters,
+                isDefault = isDefault,
+                isRetired = isRetired,
+                notes = notes
+            )
+            emitMessage(if (id == 0L) "Gear added." else "Gear updated.")
+        }
+    }
+
+    fun deleteGear(gear: GearItemEntity) {
+        viewModelScope.launch {
+            repo.deleteGear(gear)
+            emitMessage("Gear deleted.")
+        }
+    }
+
+    fun downloadOfflineRegion(name: String, box: BoundingBox, minZoom: Int, maxZoom: Int) {
+        viewModelScope.launch {
+            val result = mapManager.downloadRegion(name, box, minZoom, maxZoom)
+            result.onSuccess { region ->
+                repo.saveOfflineRegion(region)
+                refreshCacheSize()
+                emitMessage("Downloaded offline area: ${region.name}")
+            }.onFailure { err ->
+                emitMessage(err.message ?: "Offline download failed.")
+            }
+        }
+    }
+
+    fun cancelOfflineDownload() {
+        mapManager.cancelDownload()
+        emitMessage("Download cancelled.")
+    }
+
+    fun deleteOfflineRegion(region: OfflineMapRegionEntity) {
+        viewModelScope.launch {
+            repo.deleteOfflineRegion(region.id)
+            refreshCacheSize()
+            emitMessage("Region entry removed.")
+        }
+    }
+
+    fun clearTileCache() {
+        viewModelScope.launch {
+            mapManager.clearTileCache()
+            refreshCacheSize()
+            emitMessage("Offline map tile cache cleared.")
+        }
+    }
+
+    fun importGpxUri(context: Context, uri: Uri, saveAsRouteOnly: Boolean, onDone: (Long?) -> Unit = {}) {
+        viewModelScope.launch {
+            val parsed = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { stream ->
+                        GpxManager.parse(stream)
+                    }
+                }.getOrNull()
+            }
+            if (parsed == null) {
+                emitMessage("Could not read GPX track.")
+                onDone(null)
+                return@launch
+            }
+            val id = if (saveAsRouteOnly) {
+                repo.saveImportedGpxAsRoute(parsed).also {
+                    emitMessage("Imported route: ${parsed.name}")
+                }
+            } else {
+                repo.saveImportedGpxAsActivity(parsed).also {
+                    emitMessage("Imported workout: ${parsed.name}")
+                }
+            }
+            onDone(id)
+        }
+    }
+
+    fun exportActivityGpx(context: Context, activityId: Long, uri: Uri) {
+        viewModelScope.launch {
+            val xml = repo.exportActivityGpx(activityId)
+            if (xml == null) {
+                emitMessage("Activity not found.")
+                return@launch
+            }
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(xml.toByteArray(Charsets.UTF_8))
+                    }
+                    true
+                }.getOrDefault(false)
+            }
+            emitMessage(if (ok) "GPX exported successfully." else "Failed to export GPX.")
+        }
+    }
+
+    fun exportRouteGpx(context: Context, route: SavedRouteEntity, uri: Uri) {
+        viewModelScope.launch {
+            val xml = repo.exportRouteGpx(route)
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(xml.toByteArray(Charsets.UTF_8))
+                    }
+                    true
+                }.getOrDefault(false)
+            }
+            emitMessage(if (ok) "Route GPX exported." else "Failed to export route GPX.")
+        }
+    }
+
+    fun exportBackup(context: Context, uri: Uri) {
+        viewModelScope.launch {
+            val json = repo.createFullBackupJson()
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(json.toByteArray(Charsets.UTF_8))
+                    }
+                    true
+                }.getOrDefault(false)
+            }
+            emitMessage(if (ok) "Offline backup saved." else "Could not write backup file.")
+        }
+    }
+
+    fun restoreBackup(context: Context, uri: Uri) {
+        viewModelScope.launch {
+            val json = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        input.bufferedReader().readText()
+                    }
+                }.getOrNull()
+            }
+            if (json.isNullOrBlank()) {
+                emitMessage("Could not read backup file.")
+                return@launch
+            }
+            repo.restoreFullBackupJson(json)
+                .onSuccess { count -> emitMessage("Restored $count activities from backup.") }
+                .onFailure { err -> emitMessage(err.message ?: "Restore failed.") }
+        }
+    }
+
+    // Preferences setters
+    fun setAthleteName(name: String) = viewModelScope.launch { prefsRepo.updateAthleteName(name) }
+    fun setThemeMode(mode: ThemeMode) = viewModelScope.launch { prefsRepo.updateThemeMode(mode) }
+    fun setUnitSystem(system: UnitSystem) = viewModelScope.launch { prefsRepo.updateUnitSystem(system) }
+    fun setAutoPause(enabled: Boolean, speedMps: Double? = null) = viewModelScope.launch {
+        prefsRepo.updateAutoPause(enabled, speedMps)
+    }
+    fun setVoiceCues(enabled: Boolean, intervalKm: Double? = null) = viewModelScope.launch {
+        prefsRepo.updateVoiceCues(enabled, intervalKm)
+    }
+    fun setBandAlerts(enabled: Boolean) = viewModelScope.launch { prefsRepo.updateBandAlerts(enabled) }
+    fun setMinGpsAccuracy(meters: Float) = viewModelScope.launch { prefsRepo.updateMinGpsAccuracy(meters) }
+    fun setWeeklyGoals(distanceKm: Double, timeMinutes: Double) = viewModelScope.launch {
+        prefsRepo.updateWeeklyGoals(distanceKm, timeMinutes)
+        emitMessage("Weekly goals updated.")
+    }
+    fun setDefaultSport(sport: SportType) = viewModelScope.launch { prefsRepo.updateDefaultSport(sport.code) }
+    fun setBodyWeight(weightKg: Double) = viewModelScope.launch { prefsRepo.updateBodyWeight(weightKg) }
+
+    class Factory(private val container: AppContainer) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            return MainViewModel(container) as T
+        }
+    }
+}

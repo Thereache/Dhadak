@@ -1,0 +1,187 @@
+name: build
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Cache Gradle
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.toml', '**/*.kts') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      # Manual SDK install (avoids legacy setup-android tools issue)
+      - name: Download Android cmdline tools
+        run: |
+          mkdir -p "$HOME/android-sdk/cmdline-tools/latest"
+          curl -fsSL -o /tmp/cmdline-tools.zip https://dl.google.com/android/repository/commandlinetools-linux-17093898_latest.zip
+          echo "004febf4fc1c08a429c3a8bb9811ce5b48c69652  /tmp/cmdline-tools.zip" | sha1sum -c -
+          unzip -q /tmp/cmdline-tools.zip -d /tmp/cmdline-extract
+          mv /tmp/cmdline-extract/cmdline-tools/* "$HOME/android-sdk/cmdline-tools/latest/"
+          echo "$HOME/android-sdk/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "ANDROID_HOME=$HOME/android-sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$HOME/android-sdk" >> "$GITHUB_ENV"
+
+      - name: Install Android SDK 37 packages
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "platform-tools"
+
+      - name: Write local.properties
+        run: echo "sdk.dir=${ANDROID_HOME:-$ANDROID_SDK_ROOT}" > local.properties
+
+      - name: Ensure Gradle wrapper is executable
+        run: chmod +x ./gradlew
+
+      - name: Ensure debug keystore exists for CI
+        run: |
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Check signing secrets present
+        id: signing
+        env:
+          RELEASE_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          if [ -n "$RELEASE_KEYSTORE_B64" ] && [ -n "$RELEASE_STORE_PASSWORD" ] && [ -n "$RELEASE_KEY_PASSWORD" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Skipping signed release APK build — set RELEASE_KEYSTORE_B64, RELEASE_STORE_PASSWORD, and RELEASE_KEY_PASSWORD secrets (key alias must be 'upload')."
+          fi
+
+      - name: Build debug and run unit tests
+        run: ./gradlew :app:assembleDebug :app:testDebugUnitTest --stacktrace
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dhadak-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+
+      - name: Decode release keystore
+        if: github.event_name != 'pull_request' && steps.signing.outputs.present == 'true'
+        env:
+          RELEASE_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
+          STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+        run: |
+          KS="$GITHUB_WORKSPACE/my-upload-key.jks"
+          printf '%s' "$RELEASE_KEYSTORE_B64" | tr -d '[:space:]' | base64 -d > "$KS"
+          test -s "$KS"
+
+          # Gradle expects keyAlias = "upload". If the keystore uses a different alias,
+          # rename it on this temporary CI copy only (preserves the exact key & certificate).
+          SRC_ALIAS=$(printf '%s' "$RELEASE_KEY_ALIAS" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+          if [ -z "$SRC_ALIAS" ]; then
+            if keytool -list -keystore "$KS" -storepass:env STORE_PASSWORD -alias upload >/dev/null 2>&1; then
+              SRC_ALIAS="upload"
+            else
+              SRC_ALIAS=$(keytool -list -keystore "$KS" -storepass:env STORE_PASSWORD \
+                | awk -F, '/PrivateKeyEntry/ { print $1; exit }' \
+                | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+            fi
+          fi
+
+          if [ -z "$SRC_ALIAS" ]; then
+            echo "::error::No PrivateKeyEntry found in keystore. Verify RELEASE_KEYSTORE_B64 and RELEASE_STORE_PASSWORD."
+            exit 1
+          fi
+
+          if [ "$SRC_ALIAS" != "upload" ]; then
+            echo "Detected key alias '$SRC_ALIAS' — mapping to 'upload' on temporary CI keystore copy."
+            keytool -changealias \
+              -keystore "$KS" \
+              -storepass:env STORE_PASSWORD \
+              -keypass:env KEY_PASSWORD \
+              -alias "$SRC_ALIAS" \
+              -destalias upload \
+              || keytool -changealias \
+                -keystore "$KS" \
+                -storepass:env STORE_PASSWORD \
+                -alias "$SRC_ALIAS" \
+                -destalias upload
+          else
+            echo "Using key alias 'upload'."
+          fi
+
+          keytool -list -keystore "$KS" -storepass:env STORE_PASSWORD -alias upload >/dev/null
+
+      - name: Build signed release
+        if: github.event_name != 'pull_request' && steps.signing.outputs.present == 'true'
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
+          STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: ./gradlew :app:assembleRelease --stacktrace
+
+      - name: Verify release signature
+        if: github.event_name != 'pull_request' && steps.signing.outputs.present == 'true'
+        run: |
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | head -1)
+          "$APKSIGNER" verify --print-certs app/build/outputs/apk/release/app-release.apk | sed 's/^Signer.*DN: /Signer DN: /' | head -5
+
+      - name: Upload release APK
+        if: github.event_name != 'pull_request' && steps.signing.outputs.present == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dhadak-release-apk
+          path: app/build/outputs/apk/release/*.apk
+
+      - name: Lint
+        run: ./gradlew :app:lintDebug --stacktrace
+
+      - name: Print lint errors
+        if: failure()
+        run: |
+          report=app/build/reports/lint-results-debug.sarif
+          if [ -f "$report" ]; then
+            jq -r '.runs[].results[] | select(.level == "error") | "\(.locations[0].physicalLocation.artifactLocation.uri):\(.locations[0].physicalLocation.region.startLine) \(.ruleId) \(.message.text)"' "$report"
+          else
+            echo "no lint SARIF at $report"
+          fi
+
+      - name: Clean up temporary keystore
+        if: always()
+        run: rm -f "$GITHUB_WORKSPACE/my-upload-key.jks"

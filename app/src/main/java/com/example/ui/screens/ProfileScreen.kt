@@ -1,0 +1,577 @@
+package com.example.ui.screens
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DirectionsBike
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.GpsFixed
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.Watch
+import androidx.compose.material.icons.outlined.Hiking
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.db.GearItemEntity
+import com.example.data.map.MapStyle
+import com.example.data.prefs.ThemeMode
+import com.example.data.prefs.UnitSystem
+import com.example.domain.model.GearCategory
+import com.example.domain.util.Formatters
+import com.example.ui.theme.TelemetryStyleSmall
+import com.example.ui.viewmodel.MainViewModel
+
+@Composable
+fun ProfileScreen(
+    viewModel: MainViewModel,
+    onOpenOfflineMaps: () -> Unit
+) {
+    val context = LocalContext.current
+    val prefs by viewModel.preferences.collectAsStateWithLifecycle()
+    val gearList by viewModel.gearItems.collectAsStateWithLifecycle()
+    val cacheSizeBytes by viewModel.cacheSizeBytes.collectAsStateWithLifecycle()
+
+    var showGearDialog by remember { mutableStateOf(false) }
+    var editingGear by remember { mutableStateOf<GearItemEntity?>(null) }
+    var showNameDialog by remember { mutableStateOf(false) }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) viewModel.exportBackup(context, uri)
+    }
+
+    val restoreBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) viewModel.restoreBackup(context, uri)
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        // Clean Athlete Header
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.size(54.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = prefs.athleteName.trim().firstOrNull()?.uppercase() ?: "A",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column {
+                        Text(
+                            text = prefs.athleteName,
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Text(
+                            text = "On-device athlete · No account required",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = { showNameDialog = true },
+                    modifier = Modifier.testTag("edit_athlete_name_button")
+                ) {
+                    Icon(Icons.Default.Edit, contentDescription = "Edit athlete name")
+                }
+            }
+        }
+
+        // Gear section
+        item {
+            SettingsSectionLabel("Gear")
+            Spacer(Modifier.height(6.dp))
+            Card(
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Shoes & Bikes", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        TextButton(
+                            onClick = {
+                                editingGear = null
+                                showGearDialog = true
+                            },
+                            modifier = Modifier.testTag("add_gear_button")
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Add Gear")
+                        }
+                    }
+
+                    if (gearList.isEmpty()) {
+                        Text(
+                            "Add running shoes or bikes to automatically track wear mileage and replacement warnings.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        gearList.forEachIndexed { idx, gear ->
+                            val totalM = gear.initialDistanceMeters + gear.accumulatedDistanceMeters
+                            val ratio = (totalM / gear.maxDistanceMeters.coerceAtLeast(1.0)).toFloat().coerceIn(0f, 1f)
+                            val wornOut = ratio >= 0.85f
+                            if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                        Icon(
+                                            if (gear.categoryCode == GearCategory.BIKE.code) Icons.Default.DirectionsBike else Icons.Outlined.Hiking,
+                                            contentDescription = gear.categoryCode,
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                        Spacer(Modifier.width(10.dp))
+                                        Column {
+                                            Text(
+                                                buildString {
+                                                    append(gear.name)
+                                                    if (gear.isDefaultForSport) append(" ★")
+                                                    if (gear.isRetired) append(" (Retired)")
+                                                },
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            if (gear.brandModel.isNotBlank()) {
+                                                Text(gear.brandModel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                        }
+                                    }
+                                    IconButton(onClick = {
+                                        editingGear = gear
+                                        showGearDialog = true
+                                    }) {
+                                        Icon(Icons.Default.Edit, contentDescription = "Edit gear", modifier = Modifier.size(18.dp))
+                                    }
+                                    IconButton(onClick = { viewModel.deleteGear(gear) }) {
+                                        Icon(Icons.Default.Delete, contentDescription = "Delete gear", modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(
+                                        "${Formatters.formatDistance(totalM, prefs.unitSystem, 0)} / ${Formatters.formatDistance(gear.maxDistanceMeters, prefs.unitSystem, 0)}",
+                                        style = TelemetryStyleSmall
+                                    )
+                                    if (wornOut && !gear.isRetired) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(Icons.Default.Warning, contentDescription = "High wear", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(14.dp))
+                                            Spacer(Modifier.width(3.dp))
+                                            Text("Replace soon", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                                        }
+                                    }
+                                }
+                                LinearProgressIndicator(
+                                    progress = { ratio },
+                                    color = if (wornOut) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.fillMaxWidth().height(7.dp).clip(CircleShape)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Preferences grouped section
+        item {
+            SettingsSectionLabel("Preferences")
+            Spacer(Modifier.height(6.dp))
+            Card(
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Appearance", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ThemeMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = prefs.themeMode == mode,
+                                onClick = { viewModel.setThemeMode(mode) },
+                                label = { Text(mode.label) },
+                                modifier = Modifier.testTag("theme_${mode.name.lowercase()}")
+                            )
+                        }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                    Text("Units", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        UnitSystem.entries.forEach { unit ->
+                            FilterChip(
+                                selected = prefs.unitSystem == unit,
+                                onClick = { viewModel.setUnitSystem(unit) },
+                                label = { Text(unit.label) },
+                                modifier = Modifier.testTag("unit_${unit.name.lowercase()}")
+                            )
+                        }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                    Text("Default Map Style", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        MapStyle.entries.forEach { style ->
+                            FilterChip(
+                                selected = prefs.mapStyle == style,
+                                onClick = { viewModel.setMapStyle(style) },
+                                label = { Text(style.label) },
+                                modifier = Modifier.testTag("profile_map_style_${style.name.lowercase()}")
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Recording & GPS Accuracy section
+        item {
+            SettingsSectionLabel("Recording & GPS")
+            Spacer(Modifier.height(6.dp))
+            Card(
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Auto-Pause & Resume", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                            Text("Pauses after 20 s stopped; resumes on steady movement", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(checked = prefs.autoPauseEnabled, onCheckedChange = { viewModel.setAutoPause(it) })
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Voice Cues", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                            Text("Spoken splits every ${prefs.voiceCueIntervalKm} km (offline TTS)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(checked = prefs.voiceCuesEnabled, onCheckedChange = { viewModel.setVoiceCues(it) })
+                    }
+
+                    if (prefs.voiceCuesEnabled) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(0.5, 1.0, 2.0, 5.0).forEach { km ->
+                                FilterChip(
+                                    selected = prefs.voiceCueIntervalKm == km,
+                                    onClick = { viewModel.setVoiceCues(true, km) },
+                                    label = { Text("$km km") }
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Default.Watch, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary)
+                            Spacer(Modifier.width(10.dp))
+                            Column {
+                                Text("Smart-Band Alerts", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                                Text("Mirrors split & turn cues to connected watches", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        Switch(checked = prefs.bandAlertsEnabled, onCheckedChange = { viewModel.setBandAlerts(it) })
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Default.GpsFixed, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                        Text(
+                            "GPS Accuracy Filter: ≤ ${prefs.minGpsAccuracyMeters.toInt()} m",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                    Text(
+                        "Stationary drift lock holds your position steady when standing still.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Slider(
+                        value = prefs.minGpsAccuracyMeters,
+                        onValueChange = { viewModel.setMinGpsAccuracy(it) },
+                        valueRange = 10f..60f,
+                        steps = 9
+                    )
+                }
+            }
+        }
+
+        // Data & Backup section
+        item {
+            SettingsSectionLabel("Data & Offline Maps")
+            Spacer(Modifier.height(6.dp))
+            Card(
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onOpenOfflineMaps)
+                            .padding(vertical = 6.dp)
+                            .testTag("profile_offline_maps_button"),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.CloudDownload, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(12.dp))
+                            Column {
+                                Text("Offline Maps", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                                Text(Formatters.formatBytes(cacheSizeBytes), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(
+                            onClick = { exportBackupLauncher.launch("dhadak_backup.json") },
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("export_backup_button"),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Default.Backup, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Backup")
+                        }
+                        OutlinedButton(
+                            onClick = { restoreBackupLauncher.launch(arrayOf("application/json", "*/*")) },
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("restore_backup_button"),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Restore")
+                        }
+                    }
+                }
+            }
+        }
+
+        // Compact Privacy Footer
+        item {
+            Card(
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Lock,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = "Private by default: no account, no cloud sync, no ads, no analytics. All workouts and GPS tracks stay strictly on your device.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        item { Spacer(Modifier.height(12.dp)) }
+    }
+
+    if (showNameDialog) {
+        var name by remember { mutableStateOf(prefs.athleteName) }
+        AlertDialog(
+            onDismissRequest = { showNameDialog = false },
+            title = { Text("Athlete Name") },
+            text = {
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Display name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            },
+            confirmButton = {
+                Button(onClick = {
+                    viewModel.setAthleteName(name)
+                    showNameDialog = false
+                }) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNameDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showGearDialog) {
+        val g = editingGear
+        var name by remember { mutableStateOf(g?.name ?: "") }
+        var brand by remember { mutableStateOf(g?.brandModel ?: "") }
+        var category by remember { mutableStateOf(if (g != null) GearCategory.fromCode(g.categoryCode) else GearCategory.SHOES) }
+        var initKm by remember { mutableStateOf(((g?.initialDistanceMeters ?: 0.0) / 1000.0).toInt().toString()) }
+        var maxKm by remember { mutableStateOf(((g?.maxDistanceMeters ?: category.defaultMaxKm * 1000.0) / 1000.0).toInt().toString()) }
+        var isDefault by remember { mutableStateOf(g?.isDefaultForSport ?: true) }
+        var isRetired by remember { mutableStateOf(g?.isRetired ?: false) }
+
+        AlertDialog(
+            onDismissRequest = { showGearDialog = false },
+            title = { Text(if (g == null) "Add Gear" else "Edit Gear") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        GearCategory.entries.forEach { cat ->
+                            FilterChip(
+                                selected = category == cat,
+                                onClick = {
+                                    category = cat
+                                    if (g == null) maxKm = cat.defaultMaxKm.toInt().toString()
+                                },
+                                label = { Text(cat.label) }
+                            )
+                        }
+                    }
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Nickname (e.g. Pegasus 41)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = brand, onValueChange = { brand = it }, label = { Text("Brand / Model") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = initKm, onValueChange = { initKm = it.filter { c -> c.isDigit() } }, label = { Text("Start km") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = maxKm, onValueChange = { maxKm = it.filter { c -> c.isDigit() } }, label = { Text("Max km") }, singleLine = true, modifier = Modifier.weight(1f))
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = isDefault, onCheckedChange = { isDefault = it })
+                        Text("Default for ${if (category == GearCategory.BIKE) "rides" else "runs & walks"}")
+                    }
+                    if (g != null) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = isRetired, onCheckedChange = { isRetired = it })
+                            Text("Retired")
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = name.isNotBlank(),
+                    onClick = {
+                        viewModel.saveGear(
+                            id = g?.id ?: 0L,
+                            name = name,
+                            brandModel = brand,
+                            category = category,
+                            initialDistanceMeters = (initKm.toDoubleOrNull() ?: 0.0) * 1000.0,
+                            maxDistanceMeters = (maxKm.toDoubleOrNull() ?: category.defaultMaxKm) * 1000.0,
+                            isDefault = isDefault,
+                            isRetired = isRetired,
+                            notes = ""
+                        )
+                        showGearDialog = false
+                    }
+                ) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showGearDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun SettingsSectionLabel(text: String) {
+    Text(
+        text = text.uppercase(),
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 4.dp)
+    )
+}

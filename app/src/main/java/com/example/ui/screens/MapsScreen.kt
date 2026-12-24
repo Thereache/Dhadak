@@ -1,0 +1,1071 @@
+package com.example.ui.screens
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.pm.PackageManager
+import android.location.LocationManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.core.content.ContextCompat
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.FileUpload
+import androidx.compose.material.icons.filled.Navigation
+import androidx.compose.material.icons.filled.Route
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.db.SavedRouteEntity
+import com.example.data.map.MapBoundingBox
+import com.example.data.prefs.ThemeMode
+import com.example.domain.model.SimplePoint
+import com.example.domain.model.SportType
+import com.example.domain.util.Formatters
+import com.example.domain.util.GeoMath
+import com.example.service.TrackingService
+import com.example.ui.components.FloatingMapControlStack
+import com.example.ui.components.MapAttributionIconButton
+import com.example.ui.components.MapCompassBadge
+import com.example.ui.components.MapLayersBottomSheet
+import com.example.ui.components.OsmMapView
+import com.example.ui.components.RouteThumbnail
+import com.example.ui.components.sportAccent
+import com.example.ui.components.sportIcon
+import com.example.ui.theme.TelemetryStyleSmall
+import com.example.ui.viewmodel.MainViewModel
+import kotlin.math.abs
+
+@Composable
+fun MapsScreen(
+    viewModel: MainViewModel,
+    initialTab: Int = 0,
+    onFollowRoute: (SavedRouteEntity) -> Unit
+) {
+    val context = LocalContext.current
+    val prefs by viewModel.preferences.collectAsStateWithLifecycle()
+    val routes by viewModel.routes.collectAsStateWithLifecycle()
+    val regions by viewModel.offlineRegions.collectAsStateWithLifecycle()
+    val downloadProgress by viewModel.tileDownloadProgress.collectAsStateWithLifecycle()
+    val cacheSizeBytes by viewModel.cacheSizeBytes.collectAsStateWithLifecycle()
+
+    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab) }
+    var searchQuery by remember { mutableStateOf("") }
+    var sportFilter by remember { mutableStateOf<SportType?>(null) }
+    var currentBox by remember { mutableStateOf<MapBoundingBox?>(null) }
+    var currentZoom by remember { mutableDoubleStateOf(13.5) }
+    var mapBearing by remember { mutableDoubleStateOf(0.0) }
+    var bearingResetSignal by remember { mutableIntStateOf(0) }
+    var is3DEnabled by remember { mutableStateOf(false) }
+    var recenterSignal by remember { mutableIntStateOf(0) }
+    var showLayersSheet by remember { mutableStateOf(false) }
+    var sheetExpanded by remember(initialTab) { mutableStateOf(initialTab == 1) }
+
+    fun hasLocationPermission(): Boolean {
+        val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        return fine || coarse
+    }
+
+    var locationGranted by remember { mutableStateOf(hasLocationPermission()) }
+    var userLocation by remember { mutableStateOf<SimplePoint?>(null) }
+
+    @SuppressLint("MissingPermission")
+    fun refreshUserLocation(recenter: Boolean) {
+        if (!hasLocationPermission()) return
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        TrackingService.findBestLastKnownLocation(lm)?.let { loc ->
+            userLocation = SimplePoint(
+                latitude = loc.latitude,
+                longitude = loc.longitude,
+                elevation = if (loc.hasAltitude()) loc.altitude else 0.0,
+                timestampMs = if (loc.time > 0L) loc.time else System.currentTimeMillis(),
+                accuracy = if (loc.hasAccuracy()) loc.accuracy else 0f
+            )
+            if (recenter) recenterSignal++
+        }
+    }
+
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { result ->
+        locationGranted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            result[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (locationGranted) {
+            refreshUserLocation(recenter = true)
+        }
+    }
+
+    androidx.compose.runtime.LaunchedEffect(locationGranted) {
+        if (locationGranted) {
+            refreshUserLocation(recenter = false)
+        }
+    }
+
+    val isDark = when (prefs.themeMode) {
+        ThemeMode.SYSTEM -> isSystemInDarkTheme()
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+    }
+
+    var previewRoute by remember { mutableStateOf<SavedRouteEntity?>(null) }
+    var showDownloadDialog by remember { mutableStateOf(false) }
+    var exportRouteTarget by remember { mutableStateOf<SavedRouteEntity?>(null) }
+
+    val importRouteLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importGpxUri(context, uri, saveAsRouteOnly = true)
+        }
+    }
+
+    val exportRouteLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/gpx+xml")
+    ) { uri ->
+        val target = exportRouteTarget
+        if (uri != null && target != null) {
+            viewModel.exportRouteGpx(context, target, uri)
+        }
+        exportRouteTarget = null
+    }
+
+    val filteredRoutes by remember(routes, searchQuery, sportFilter) {
+        derivedStateOf {
+            val q = searchQuery.trim().lowercase()
+            routes.filter { route ->
+                val matchesSport = sportFilter == null || SportType.fromCode(route.sportCode) == sportFilter
+                val matchesQuery = q.isEmpty() || route.name.lowercase().contains(q)
+                matchesSport && matchesQuery
+            }
+        }
+    }
+
+    // Cache decoded polyline lists so map pans & sheet drags never re-parse JSON.
+    val decodedRoutes = remember(routes) {
+        routes.associate { it.id to GeoMath.jsonToPoints(it.pointsJson) }
+    }
+    val previewPoints = remember(previewRoute, decodedRoutes) {
+        previewRoute?.let { decodedRoutes[it.id] }.orEmpty()
+    }
+
+    val sheetTargetHeight by animateDpAsState(
+        targetValue = if (sheetExpanded) 430.dp else 184.dp,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioLowBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "maps_sheet_height"
+    )
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        // Full-bleed interactive OpenStreetMap canvas
+        OsmMapView(
+            modifier = Modifier.fillMaxSize(),
+            themeMode = prefs.themeMode,
+            mapStyle = prefs.mapStyle,
+            primaryPolyline = previewPoints,
+            centerPoint = userLocation,
+            showMyLocation = true,
+            fitBoundsOnData = previewPoints.size >= 2,
+            tiltDegrees = if (is3DEnabled) 48.0 else 0.0,
+            bearingResetSignal = bearingResetSignal,
+            recenterSignal = recenterSignal,
+            showAttributionChip = false,
+            onBearingChanged = { mapBearing = it },
+            onBoundsChanged = { box, zoom ->
+                currentBox = box
+                currentZoom = zoom
+            }
+        )
+
+        // Floating top search bar & horizontal filter chips
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.TopCenter)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
+                    shadowElevation = 4.dp,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = sportFilter?.let { sportIcon(it) } ?: Icons.Default.Search,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                            if (searchQuery.isEmpty()) {
+                                Text(
+                                    text = "Search saved routes...",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            BasicTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                    color = MaterialTheme.colorScheme.onSurface
+                                ),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("maps_search_input")
+                            )
+                        }
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Clear search",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Surface(
+                    onClick = {
+                        selectedTab = 0
+                        sheetExpanded = !sheetExpanded
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (sheetExpanded && selectedTab == 0) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                    border = BorderStroke(
+                        1.dp,
+                        if (sheetExpanded && selectedTab == 0) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
+                    ),
+                    shadowElevation = 4.dp,
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("maps_saved_toggle_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Bookmark,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            tint = if (sheetExpanded && selectedTab == 0) MaterialTheme.colorScheme.onPrimary
+                            else MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Saved",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (sheetExpanded && selectedTab == 0) MaterialTheme.colorScheme.onPrimary
+                            else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+
+            // Floating filter chips row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                MapPillChip(
+                    label = "Routes",
+                    selected = selectedTab == 0 && sportFilter == null,
+                    onClick = {
+                        selectedTab = 0
+                        sportFilter = null
+                    },
+                    testTag = "maps_chip_routes"
+                )
+                SportType.entries.forEach { sport ->
+                    MapPillChip(
+                        label = sport.label,
+                        selected = selectedTab == 0 && sportFilter == sport,
+                        onClick = {
+                            selectedTab = 0
+                            sportFilter = if (sportFilter == sport) null else sport
+                        },
+                        testTag = "maps_chip_${sport.code.lowercase()}"
+                    )
+                }
+                MapPillChip(
+                    label = "Offline (${regions.size})",
+                    selected = selectedTab == 1,
+                    onClick = {
+                        selectedTab = 1
+                        sheetExpanded = true
+                    },
+                    testTag = "maps_chip_offline"
+                )
+            }
+
+            // Active offline tile download banner
+            AnimatedVisibility(
+                visible = downloadProgress.isDownloading,
+                enter = fadeIn(),
+                exit = fadeOut()
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.96f),
+                    shadowElevation = 4.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Downloading ${downloadProgress.regionName}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                            TextButton(onClick = { viewModel.cancelOfflineDownload() }) {
+                                Text("Cancel")
+                            }
+                        }
+                        val fraction = if (downloadProgress.totalTiles > 0) {
+                            downloadProgress.completedTiles.toFloat() / downloadProgress.totalTiles
+                        } else 0f
+                        LinearProgressIndicator(
+                            progress = { fraction },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "${downloadProgress.completedTiles}/${downloadProgress.totalTiles} tiles · ${Formatters.formatBytes(downloadProgress.bytesDownloaded)}",
+                            style = TelemetryStyleSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                }
+            }
+        }
+
+        // Compass badge when rotated off North
+        AnimatedVisibility(
+            visible = abs(mapBearing) > 2.0,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 128.dp, end = 12.dp)
+        ) {
+            MapCompassBadge(
+                bearingDegrees = mapBearing,
+                onResetNorth = { bearingResetSignal++ }
+            )
+        }
+
+        // Bottom-left OSM attribution icon sitting right above the bottom sheet
+        MapAttributionIconButton(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = 10.dp, bottom = sheetTargetHeight + 8.dp)
+        )
+
+        // Right-side floating controls + action pill stack sitting above the sheet
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 12.dp, bottom = sheetTargetHeight + 10.dp),
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            FloatingMapControlStack(
+                is3DEnabled = is3DEnabled,
+                isFollowingUser = false,
+                onOpenLayers = { showLayersSheet = true },
+                onToggle3D = { is3DEnabled = !is3DEnabled },
+                onRecenter = {
+                    if (!hasLocationPermission()) {
+                        locationPermissionLauncher.launch(
+                            arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION
+                            )
+                        )
+                    } else {
+                        locationGranted = true
+                        refreshUserLocation(recenter = true)
+                    }
+                },
+                activeStyleCount = 1
+            )
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(
+                    onClick = { importRouteLauncher.launch(arrayOf("*/*")) },
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
+                    shadowElevation = 4.dp,
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("maps_import_gpx_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Default.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Text("GPX", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+
+                Surface(
+                    onClick = { showDownloadDialog = true },
+                    enabled = !downloadProgress.isDownloading,
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    contentColor = MaterialTheme.colorScheme.surface,
+                    shadowElevation = 4.dp,
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("save_offline_area_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Text("Save Area", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+
+        // Smooth expandable bottom sheet overlaying the lower edge of the map
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(sheetTargetHeight)
+                .align(Alignment.BottomCenter),
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp,
+            shadowElevation = 12.dp
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Drag / tap handle bar
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .pointerInput(Unit) {
+                            var accumulated = 0f
+                            detectVerticalDragGestures(
+                                onDragStart = { accumulated = 0f },
+                                onVerticalDrag = { _, dragAmount -> accumulated += dragAmount },
+                                onDragEnd = {
+                                    if (accumulated < -36f) sheetExpanded = true
+                                    else if (accumulated > 36f) sheetExpanded = false
+                                }
+                            )
+                        }
+                        .clickable { sheetExpanded = !sheetExpanded }
+                        .padding(top = 10.dp, bottom = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                        modifier = Modifier
+                            .width(40.dp)
+                            .height(4.dp)
+                    ) {}
+                }
+
+                if (!sheetExpanded) {
+                    // Compact horizontal preview carousel (matches the smooth bottom peek in the video)
+                    if (selectedTab == 0 && filteredRoutes.isNotEmpty()) {
+                        LazyRow(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            items(filteredRoutes, key = { it.id }) { route ->
+                                val sport = SportType.fromCode(route.sportCode)
+                                val pts = decodedRoutes[route.id].orEmpty()
+                                val isSelected = previewRoute?.id == route.id
+                                CompactRoutePreviewCard(
+                                    route = route,
+                                    sport = sport,
+                                    points = pts,
+                                    unitSystem = prefs.unitSystem,
+                                    isSelected = isSelected,
+                                    onSelect = { previewRoute = route },
+                                    onFollow = { onFollowRoute(route) }
+                                )
+                            }
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clickable { sheetExpanded = true }
+                                .padding(horizontal = 20.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                text = if (selectedTab == 1) {
+                                    "Offline Areas (${regions.size}) · Cache ${Formatters.formatBytes(cacheSizeBytes)}"
+                                } else {
+                                    "Zoom %.1f · Ready for offline routes".format(java.util.Locale.US, currentZoom)
+                                },
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = if (routes.isEmpty()) {
+                                    "Tap GPX to import a route or swipe up to manage offline maps."
+                                } else {
+                                    "Swipe up to view ${filteredRoutes.size} matching route(s) and offline regions."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                } else {
+                    TabRow(selectedTabIndex = selectedTab) {
+                        Tab(
+                            selected = selectedTab == 0,
+                            onClick = { selectedTab = 0 },
+                            text = { Text("Saved Routes (${filteredRoutes.size})") },
+                            modifier = Modifier.testTag("maps_tab_routes")
+                        )
+                        Tab(
+                            selected = selectedTab == 1,
+                            onClick = { selectedTab = 1 },
+                            text = { Text("Offline (${regions.size})") },
+                            modifier = Modifier.testTag("maps_tab_offline")
+                        )
+                    }
+
+                    if (selectedTab == 0) {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            if (filteredRoutes.isEmpty()) {
+                                item {
+                                    Card(
+                                        shape = MaterialTheme.shapes.large,
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(20.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Route,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(34.dp)
+                                            )
+                                            Spacer(Modifier.height(8.dp))
+                                            Text(
+                                                if (routes.isEmpty()) "No saved routes yet" else "No matching routes",
+                                                style = MaterialTheme.typography.titleMedium
+                                            )
+                                            Spacer(Modifier.height(4.dp))
+                                            Text(
+                                                if (routes.isEmpty()) "Import a GPX file or convert any past workout into a followable route."
+                                                else "Try clearing your search or sport filter.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                items(filteredRoutes, key = { it.id }) { route ->
+                                    val sport = SportType.fromCode(route.sportCode)
+                                    val pts = decodedRoutes[route.id].orEmpty()
+                                    Card(
+                                        shape = MaterialTheme.shapes.large,
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                                        onClick = {
+                                            previewRoute = route
+                                            sheetExpanded = false
+                                        }
+                                    ) {
+                                        Column(modifier = Modifier.padding(12.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                RouteThumbnail(
+                                                    points = pts,
+                                                    strokeColor = sportAccent(sport),
+                                                    modifier = Modifier.size(58.dp)
+                                                )
+                                                Spacer(Modifier.width(12.dp))
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        route.name,
+                                                        style = MaterialTheme.typography.titleMedium,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        "${Formatters.formatDistance(route.distanceMeters, prefs.unitSystem)} · ${Formatters.formatElevation(route.elevationGainMeters, prefs.unitSystem)}",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                IconButton(onClick = {
+                                                    exportRouteTarget = route
+                                                    exportRouteLauncher.launch("${route.name.replace(" ", "_")}.gpx")
+                                                }) {
+                                                    Icon(Icons.Default.FileDownload, contentDescription = "Export route GPX")
+                                                }
+                                                IconButton(onClick = { viewModel.deleteRoute(route) }) {
+                                                    Icon(Icons.Default.Delete, contentDescription = "Delete route")
+                                                }
+                                            }
+                                            Spacer(Modifier.height(8.dp))
+                                            Button(
+                                                onClick = { onFollowRoute(route) },
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(48.dp)
+                                                    .testTag("follow_route_${route.id}"),
+                                                shape = RoundedCornerShape(12.dp)
+                                            ) {
+                                                Icon(Icons.Default.Navigation, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("Follow Route", fontWeight = FontWeight.SemiBold)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            item {
+                                OutlinedButton(
+                                    onClick = { viewModel.clearTileCache() },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("clear_tile_cache_button")
+                                ) {
+                                    Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Clear Cached Tiles (${Formatters.formatBytes(cacheSizeBytes)})")
+                                }
+                            }
+                            if (regions.isEmpty()) {
+                                item {
+                                    Card(
+                                        shape = MaterialTheme.shapes.large,
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(20.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            Icon(
+                                                Icons.Default.CloudDownload,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(34.dp)
+                                            )
+                                            Spacer(Modifier.height(8.dp))
+                                            Text("No downloaded areas", style = MaterialTheme.typography.titleMedium)
+                                            Spacer(Modifier.height(4.dp))
+                                            Text(
+                                                "Pan and zoom the map, then tap \"Save Area\" to download OpenStreetMap tiles for offline workouts.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                items(regions, key = { it.id }) { region ->
+                                    Card(
+                                        shape = MaterialTheme.shapes.large,
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(14.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(region.name, style = MaterialTheme.typography.titleMedium)
+                                                Text(
+                                                    "Zoom ${region.minZoom}–${region.maxZoom} · ${region.estimatedTiles} tiles · ${Formatters.formatBytes(region.downloadedBytes)}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                Text(
+                                                    "${region.status} · ${Formatters.formatShortDate(region.createdAtMs)}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.tertiary
+                                                )
+                                            }
+                                            IconButton(onClick = { viewModel.deleteOfflineRegion(region) }) {
+                                                Icon(Icons.Default.Delete, contentDescription = "Remove region")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showLayersSheet) {
+        MapLayersBottomSheet(
+            selectedStyle = prefs.mapStyle,
+            onSelectStyle = { viewModel.setMapStyle(it) },
+            onDismiss = { showLayersSheet = false }
+        )
+    }
+
+    if (showDownloadDialog) {
+        var regionName by remember { mutableStateOf("Home Area") }
+        var minZoom by remember { mutableFloatStateOf(12f) }
+        var maxZoom by remember { mutableFloatStateOf(15f) }
+        val activeBox = currentBox ?: MapBoundingBox(north = 23.08, east = 72.64, south = 22.96, west = 72.50)
+        val estimated = remember(activeBox, minZoom, maxZoom) {
+            GeoMath.estimateOsmTiles(
+                activeBox.north,
+                activeBox.south,
+                activeBox.east,
+                activeBox.west,
+                minZoom.toInt(),
+                maxZoom.toInt().coerceAtLeast(minZoom.toInt())
+            )
+        }
+        AlertDialog(
+            onDismissRequest = { showDownloadDialog = false },
+            title = { Text("Download Offline Map") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = regionName,
+                        onValueChange = { regionName = it },
+                        label = { Text("Area name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text("Min zoom: ${minZoom.toInt()}", style = MaterialTheme.typography.labelMedium)
+                    Slider(
+                        value = minZoom,
+                        onValueChange = {
+                            minZoom = it
+                            if (maxZoom < it) maxZoom = it
+                        },
+                        valueRange = 10f..16f,
+                        steps = 5
+                    )
+                    Text("Max zoom: ${maxZoom.toInt()}", style = MaterialTheme.typography.labelMedium)
+                    Slider(
+                        value = maxZoom,
+                        onValueChange = { maxZoom = it.coerceAtLeast(minZoom) },
+                        valueRange = 11f..17f,
+                        steps = 5
+                    )
+                    Text(
+                        text = buildString {
+                            append("Estimated: $estimated tiles (~${Formatters.formatBytes(estimated * 18_000L)}). Stored privately with no storage permission needed.")
+                            if (estimated > 600) {
+                                append(" Large area — zoom in or lower max zoom to avoid tile limits.")
+                            }
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (estimated > 600) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    showDownloadDialog = false
+                    selectedTab = 1
+                    sheetExpanded = true
+                    viewModel.downloadOfflineRegion(
+                        name = regionName.trim().ifEmpty { "Offline Region" },
+                        box = activeBox,
+                        minZoom = minZoom.toInt(),
+                        maxZoom = maxZoom.toInt().coerceAtLeast(minZoom.toInt()),
+                        isDark = isDark
+                    )
+                }) {
+                    Text("Download")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDownloadDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun MapPillChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    val bg by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.onSurface
+        else MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "chip_bg"
+    )
+    val fg by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.surface
+        else MaterialTheme.colorScheme.onSurface,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "chip_fg"
+    )
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = bg,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.onSurface
+            else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+        ),
+        shadowElevation = 3.dp,
+        modifier = Modifier
+            .height(48.dp)
+            .testTag(testTag)
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 14.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = fg,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun CompactRoutePreviewCard(
+    route: SavedRouteEntity,
+    sport: SportType,
+    points: List<com.example.domain.model.SimplePoint>,
+    unitSystem: com.example.data.prefs.UnitSystem,
+    isSelected: Boolean,
+    onSelect: () -> Unit,
+    onFollow: () -> Unit
+) {
+    Surface(
+        onClick = onSelect,
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(
+            width = if (isSelected) 1.5.dp else 1.dp,
+            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = Modifier
+            .width(300.dp)
+            .height(124.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            RouteThumbnail(
+                points = points,
+                strokeColor = sportAccent(sport),
+                modifier = Modifier
+                    .width(96.dp)
+                    .height(104.dp)
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = route.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Icon(
+                        imageVector = sportIcon(sport),
+                        contentDescription = sport.label,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Text(
+                    text = "${Formatters.formatDistance(route.distanceMeters, unitSystem)} · ${Formatters.formatElevation(route.elevationGainMeters, unitSystem)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+                Spacer(Modifier.height(2.dp))
+                Surface(
+                    onClick = onFollow,
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.height(48.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Navigation,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "Follow",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

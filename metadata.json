@@ -1,0 +1,6 @@
+{
+  "name": "Dhadak",
+  "description": "Offline-first GPS fitness tracker with OpenStreetMap, route recording, local segments, gear tracking, voice cues, and GPX backups.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

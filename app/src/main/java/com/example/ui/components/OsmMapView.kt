@@ -153,9 +153,13 @@ fun OsmMapView(
     var moveStartedListener by remember(mapView) {
         mutableStateOf<MapLibreMap.OnCameraMoveStartedListener?>(null)
     }
+    var cameraMoveListener by remember(mapView) {
+        mutableStateOf<MapLibreMap.OnCameraMoveListener?>(null)
+    }
     var cameraIdleListener by remember(mapView) {
         mutableStateOf<MapLibreMap.OnCameraIdleListener?>(null)
     }
+    var lastReportedBearing by remember(mapView) { mutableStateOf(0.0) }
     var styleLoaded by remember(mapView, activeStyleUri) { mutableStateOf(false) }
     var showLoadError by remember(mapView, activeStyleUri) { mutableStateOf(false) }
     var centeredOnce by remember(mapView) { mutableStateOf(false) }
@@ -272,6 +276,18 @@ fun OsmMapView(
                 moveStartedListener = listener
                 map.addOnCameraMoveStartedListener(listener)
             }
+            if (cameraMoveListener == null) {
+                val listener = MapLibreMap.OnCameraMoveListener {
+                    if (!isMapAlive()) return@OnCameraMoveListener
+                    val bearing = map.cameraPosition.bearing
+                    if (kotlin.math.abs(shortestAngleDelta(lastReportedBearing, bearing)) >= 0.5) {
+                        lastReportedBearing = bearing
+                        currentBearingCallback?.invoke(bearing)
+                    }
+                }
+                cameraMoveListener = listener
+                map.addOnCameraMoveListener(listener)
+            }
             if (cameraIdleListener == null) {
                 val listener = MapLibreMap.OnCameraIdleListener {
                     if (!isMapAlive()) return@OnCameraIdleListener
@@ -286,7 +302,9 @@ fun OsmMapView(
                         ),
                         map.cameraPosition.zoom
                     )
-                    currentBearingCallback?.invoke(map.cameraPosition.bearing)
+                    val bearing = map.cameraPosition.bearing
+                    lastReportedBearing = bearing
+                    currentBearingCallback?.invoke(bearing)
                 }
                 cameraIdleListener = listener
                 map.addOnCameraIdleListener(listener)
@@ -678,9 +696,11 @@ fun OsmMapView(
                 if (existingMap != null && !mapView.isDestroyed) {
                     runCatching { existingMap.cancelTransitions() }
                     moveStartedListener?.let { existingMap.removeOnCameraMoveStartedListener(it) }
+                    cameraMoveListener?.let { existingMap.removeOnCameraMoveListener(it) }
                     cameraIdleListener?.let { existingMap.removeOnCameraIdleListener(it) }
                 }
                 moveStartedListener = null
+                cameraMoveListener = null
                 cameraIdleListener = null
                 if (!mapView.isDestroyed) {
                     mapView.visibility = View.GONE

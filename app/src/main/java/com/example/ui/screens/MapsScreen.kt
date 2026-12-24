@@ -99,6 +99,7 @@ import com.example.ui.components.MapCompassBadge
 import com.example.ui.components.MapLayersBottomSheet
 import com.example.ui.components.OsmMapView
 import com.example.ui.components.RouteThumbnail
+import com.example.ui.components.rememberDeviceHeadingDegrees
 import com.example.ui.components.sportAccent
 import com.example.ui.components.sportIcon
 import com.example.ui.theme.TelemetryStyleSmall
@@ -443,20 +444,17 @@ fun MapsScreen(
             }
         }
 
-        // Compass badge when rotated off North
-        AnimatedVisibility(
-            visible = abs(mapBearing) > 2.0,
-            enter = fadeIn(),
-            exit = fadeOut(),
+        // Always-visible live compass dial (device heading when North-up, map bearing when rotated)
+        val deviceHeading = rememberDeviceHeadingDegrees()
+        val isMapRotated = abs(mapBearing) > 2.0
+        MapCompassBadge(
+            bearingDegrees = if (isMapRotated) mapBearing else (deviceHeading ?: mapBearing),
+            isMapRotated = isMapRotated,
+            onResetNorth = { bearingResetSignal++ },
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(top = 128.dp, end = 12.dp)
-        ) {
-            MapCompassBadge(
-                bearingDegrees = mapBearing,
-                onResetNorth = { bearingResetSignal++ }
-            )
-        }
+        )
 
         // Bottom-left OSM attribution icon sitting right above the bottom sheet
         MapAttributionIconButton(

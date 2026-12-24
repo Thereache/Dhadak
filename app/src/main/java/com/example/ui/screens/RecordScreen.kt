@@ -113,6 +113,7 @@ import com.example.ui.components.MapLayersBottomSheet
 import com.example.ui.components.OsmMapView
 import com.example.ui.components.PulseStatusChip
 import com.example.ui.components.StatBlock
+import com.example.ui.components.rememberDeviceHeadingDegrees
 import com.example.ui.components.sportIcon
 import com.example.ui.theme.TelemetryStyleMedium
 import com.example.ui.theme.TelemetryStyleSmall
@@ -629,12 +630,9 @@ fun RecordScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            AnimatedVisibility(visible = abs(mapBearing) > 2.0) {
-                                MapCompassBadge(
-                                    bearingDegrees = mapBearing,
-                                    onResetNorth = { bearingResetSignal++ }
-                                )
-                            }
+                            val deviceHeading = rememberDeviceHeadingDegrees()
+                            val isMapRotated = abs(mapBearing) > 2.0
+                            val compassHeading = if (isMapRotated) mapBearing else (deviceHeading ?: mapBearing)
                             Surface(
                                 onClick = { viewModel.setVoiceCues(!prefs.voiceCuesEnabled) },
                                 shape = CircleShape,
@@ -652,6 +650,11 @@ fun RecordScreen(
                                     )
                                 }
                             }
+                            MapCompassBadge(
+                                bearingDegrees = compassHeading,
+                                isMapRotated = isMapRotated,
+                                onResetNorth = { bearingResetSignal++ }
+                            )
                         }
                     }
 

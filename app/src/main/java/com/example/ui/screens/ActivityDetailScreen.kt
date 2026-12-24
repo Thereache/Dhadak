@@ -382,12 +382,11 @@ fun ActivityDetailScreen(
                     onRecenter = {},
                     showRecenter = false
                 )
-                AnimatedVisibility(visible = abs(mapBearing) > 2.0) {
-                    MapCompassBadge(
-                        bearingDegrees = mapBearing,
-                        onResetNorth = { bearingResetSignal++ }
-                    )
-                }
+                MapCompassBadge(
+                    bearingDegrees = mapBearing,
+                    isMapRotated = abs(mapBearing) > 2.0,
+                    onResetNorth = { bearingResetSignal++ }
+                )
             }
         }
 

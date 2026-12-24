@@ -27,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -45,7 +46,9 @@ import com.example.data.map.MapStyle
 import com.example.data.prefs.ThemeMode
 import com.example.domain.model.SimplePoint
 import com.example.domain.util.GeoMath
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
@@ -97,6 +100,28 @@ private fun List<SimplePoint>.fitKey(): RouteFitKey? = if (size >= 2) {
     RouteFitKey(size, first().latitude, first().longitude, last().latitude, last().longitude)
 } else null
 
+private fun buildRouteGeometry(points: List<SimplePoint>): Pair<FeatureCollection, FeatureCollection> {
+    val displayPoints = GeoMath.simplified(points, minMoveMeters = 2.0)
+    val segments = mutableListOf<MutableList<Point>>()
+    val breakPoints = mutableListOf<Point>()
+    var currentSeg = mutableListOf<Point>()
+    for (pt in displayPoints) {
+        if (pt.isPausedSegment) {
+            if (currentSeg.size >= 2) segments.add(currentSeg)
+            breakPoints.add(Point.fromLngLat(pt.longitude, pt.latitude))
+            currentSeg = mutableListOf()
+        } else {
+            currentSeg.add(Point.fromLngLat(pt.longitude, pt.latitude))
+        }
+    }
+    if (currentSeg.size >= 2) segments.add(currentSeg)
+    return FeatureCollection.fromFeatures(
+        segments.map { Feature.fromGeometry(LineString.fromLngLats(it)) }
+    ) to FeatureCollection.fromFeatures(
+        breakPoints.map { Feature.fromGeometry(it) }
+    )
+}
+
 /**
  * MapLibre vector OpenStreetMap view using OpenFreeMap Positron in light mode and
  * bundled map_style_dark.json in dark mode (with local fallback when offline).
@@ -119,6 +144,7 @@ fun OsmMapView(
     fitBoundsOnData: Boolean = false,
     interactive: Boolean = true,
     tiltDegrees: Double = 0.0,
+    compassBearingDegrees: Double? = null,
     bearingResetSignal: Int = 0,
     showAttributionChip: Boolean = true,
     onBearingChanged: ((Double) -> Unit)? = null,
@@ -189,27 +215,20 @@ fun OsmMapView(
         }
     }
 
-    // Memoize simplified route geometry so 1-second timer ticks never re-simplify unchanged tracks.
-    val routeGeometry = remember(primaryPolyline) {
-        val displayPoints = GeoMath.simplified(primaryPolyline, minMoveMeters = 2.0)
-        val segments = mutableListOf<MutableList<Point>>()
-        val breakPoints = mutableListOf<Point>()
-        var currentSeg = mutableListOf<Point>()
-        for (pt in displayPoints) {
-            if (pt.isPausedSegment) {
-                if (currentSeg.size >= 2) segments.add(currentSeg)
-                breakPoints.add(Point.fromLngLat(pt.longitude, pt.latitude))
-                currentSeg = mutableListOf()
-            } else {
-                currentSeg.add(Point.fromLngLat(pt.longitude, pt.latitude))
-            }
+    // Simplify small tracks immediately and offload large recorded tracks so screen opens stay lag-free.
+    val routeGeometry by produceState(
+        initialValue = if (primaryPolyline.size <= 150) {
+            buildRouteGeometry(primaryPolyline)
+        } else {
+            FeatureCollection.fromFeatures(emptyList()) to FeatureCollection.fromFeatures(emptyList())
+        },
+        key1 = primaryPolyline
+    ) {
+        value = if (primaryPolyline.size <= 150) {
+            buildRouteGeometry(primaryPolyline)
+        } else {
+            withContext(Dispatchers.Default) { buildRouteGeometry(primaryPolyline) }
         }
-        if (currentSeg.size >= 2) segments.add(currentSeg)
-        FeatureCollection.fromFeatures(
-            segments.map { Feature.fromGeometry(LineString.fromLngLats(it)) }
-        ) to FeatureCollection.fromFeatures(
-            breakPoints.map { Feature.fromGeometry(it) }
-        )
     }
 
     val followGeometry = remember(secondaryPolyline) {
@@ -510,12 +529,14 @@ fun OsmMapView(
             )
         )
         updateAccuracyRadius(map, pt)
+        val keepBearing = compassBearingDegrees ?: map.cameraPosition.bearing
         map.animateCamera(
             CameraUpdateFactory.newCameraPosition(
                 CameraPosition.Builder()
                     .target(LatLng(pt.latitude, pt.longitude))
                     .zoom(maxOf(map.cameraPosition.zoom, defaultZoom))
                     .tilt(currentTiltDegrees)
+                    .bearing(keepBearing)
                     .build()
             ),
             360
@@ -535,6 +556,22 @@ fun OsmMapView(
                     .build()
             ),
             380
+        )
+    }
+
+    // Live Heading-Up rotation synced with the device compass sensor
+    LaunchedEffect(compassBearingDegrees, styleLoaded, isMapDestroyed) {
+        val targetBearing = compassBearingDegrees ?: return@LaunchedEffect
+        if (!isMapAlive() || !styleLoaded) return@LaunchedEffect
+        val map = libreMap ?: return@LaunchedEffect
+        val currentCam = map.cameraPosition
+        if (kotlin.math.abs(shortestAngleDelta(currentCam.bearing, targetBearing)) < 1.2) return@LaunchedEffect
+        map.moveCamera(
+            CameraUpdateFactory.newCameraPosition(
+                CameraPosition.Builder(currentCam)
+                    .bearing(targetBearing)
+                    .build()
+            )
         )
     }
 

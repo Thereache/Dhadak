@@ -73,8 +73,11 @@ import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
@@ -126,6 +129,7 @@ fun MapsScreen(
     var currentZoom by remember { mutableDoubleStateOf(13.5) }
     var mapBearing by remember { mutableDoubleStateOf(0.0) }
     var bearingResetSignal by remember { mutableIntStateOf(0) }
+    var compassFollowEnabled by remember { mutableStateOf(false) }
     var is3DEnabled by remember { mutableStateOf(false) }
     var recenterSignal by remember { mutableIntStateOf(0) }
     var showLayersSheet by remember { mutableStateOf(false) }
@@ -211,9 +215,18 @@ fun MapsScreen(
         }
     }
 
-    // Cache decoded polyline lists so map pans & sheet drags never re-parse JSON.
-    val decodedRoutes = remember(routes) {
-        routes.associate { it.id to GeoMath.jsonToPoints(it.pointsJson) }
+    // Decode polyline JSON off the main thread so switching to Maps stays instant and smooth.
+    val decodedRoutes by produceState(
+        initialValue = emptyMap<Long, List<SimplePoint>>(),
+        key1 = routes
+    ) {
+        value = if (routes.isEmpty()) {
+            emptyMap()
+        } else {
+            withContext(Dispatchers.Default) {
+                routes.associate { it.id to GeoMath.jsonToPoints(it.pointsJson) }
+            }
+        }
     }
     val previewPoints = remember(previewRoute, decodedRoutes) {
         previewRoute?.let { decodedRoutes[it.id] }.orEmpty()
@@ -228,6 +241,9 @@ fun MapsScreen(
         label = "maps_sheet_height"
     )
 
+    val deviceHeading = rememberDeviceHeadingDegrees()
+    val activeCompassBearing = if (compassFollowEnabled) deviceHeading else null
+
     Box(modifier = Modifier.fillMaxSize()) {
         // Full-bleed interactive OpenStreetMap canvas
         OsmMapView(
@@ -239,10 +255,12 @@ fun MapsScreen(
             showMyLocation = true,
             fitBoundsOnData = previewPoints.size >= 2,
             tiltDegrees = if (is3DEnabled) 48.0 else 0.0,
+            compassBearingDegrees = activeCompassBearing,
             bearingResetSignal = bearingResetSignal,
             recenterSignal = recenterSignal,
             showAttributionChip = false,
             onBearingChanged = { mapBearing = it },
+            onUserPanned = { compassFollowEnabled = false },
             onBoundsChanged = { box, zoom ->
                 currentBox = box
                 currentZoom = zoom
@@ -444,13 +462,38 @@ fun MapsScreen(
             }
         }
 
-        // Always-visible live compass dial (device heading when North-up, map bearing when rotated)
-        val deviceHeading = rememberDeviceHeadingDegrees()
+        // Always-visible live compass dial (tap to toggle Heading-Up rotation with compass or reset North)
         val isMapRotated = abs(mapBearing) > 2.0
+        val compassHeading = when {
+            compassFollowEnabled && deviceHeading != null -> deviceHeading
+            isMapRotated -> mapBearing
+            else -> deviceHeading ?: mapBearing
+        }
         MapCompassBadge(
-            bearingDegrees = if (isMapRotated) mapBearing else (deviceHeading ?: mapBearing),
+            bearingDegrees = compassHeading,
             isMapRotated = isMapRotated,
-            onResetNorth = { bearingResetSignal++ },
+            isCompassModeActive = compassFollowEnabled && deviceHeading != null,
+            onResetNorth = {
+                when {
+                    compassFollowEnabled -> {
+                        compassFollowEnabled = false
+                        bearingResetSignal++
+                        viewModel.emitMessage("Map locked north")
+                    }
+                    isMapRotated -> {
+                        bearingResetSignal++
+                        viewModel.emitMessage("Map reset north")
+                    }
+                    deviceHeading != null -> {
+                        compassFollowEnabled = true
+                        viewModel.emitMessage("Compass rotation on")
+                    }
+                    else -> {
+                        bearingResetSignal++
+                        viewModel.emitMessage("No compass sensor detected")
+                    }
+                }
+            },
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(top = 128.dp, end = 12.dp)

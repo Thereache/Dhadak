@@ -214,7 +214,8 @@ fun MapCompassBadge(
     bearingDegrees: Double,
     onResetNorth: () -> Unit,
     modifier: Modifier = Modifier,
-    isMapRotated: Boolean = abs(shortestAngleDelta(0.0, bearingDegrees)) > 2.0
+    isMapRotated: Boolean = abs(shortestAngleDelta(0.0, bearingDegrees)) > 2.0,
+    isCompassModeActive: Boolean = false
 ) {
     val normalized = normalizeDegrees(bearingDegrees)
     var continuousTarget by remember { mutableFloatStateOf((-normalized).toFloat()) }
@@ -237,24 +238,32 @@ fun MapCompassBadge(
     val label = cardinalDirectionLabel(normalized)
     val northColor = MaterialTheme.colorScheme.primary
     val onSurface = MaterialTheme.colorScheme.onSurface
-    val majorTickColor = onSurface.copy(alpha = 0.82f)
+    val majorTickColor = onSurface.copy(alpha = 0.85f)
     val minorTickColor = onSurface.copy(alpha = 0.36f)
-    val borderColor = if (isMapRotated) {
-        northColor.copy(alpha = 0.65f)
+    val containerColor = if (isCompassModeActive) {
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f)
     } else {
-        MaterialTheme.colorScheme.outline.copy(alpha = 0.38f)
+        MaterialTheme.colorScheme.surface.copy(alpha = 0.90f)
     }
-    val accessibilityText = if (isMapRotated) {
-        "Compass facing $label. Tap to reset map north"
-    } else {
-        "Compass facing $label"
+    val borderColor = when {
+        isCompassModeActive -> northColor
+        isMapRotated -> northColor.copy(alpha = 0.65f)
+        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.38f)
+    }
+    val accessibilityText = when {
+        isCompassModeActive -> "Compass rotation active, facing $label. Tap to lock map north"
+        isMapRotated -> "Compass facing $label. Tap to reset map north"
+        else -> "Compass facing $label. Tap to rotate map with compass"
     }
 
     Surface(
         onClick = onResetNorth,
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
-        border = BorderStroke(width = if (isMapRotated) 1.5.dp else 1.dp, color = borderColor),
+        color = containerColor,
+        border = BorderStroke(
+            width = if (isCompassModeActive || isMapRotated) 1.5.dp else 1.dp,
+            color = borderColor
+        ),
         shadowElevation = 4.dp,
         modifier = modifier
             .size(48.dp)

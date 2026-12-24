@@ -2,12 +2,12 @@ package com.example.ui.navigation
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -93,6 +93,8 @@ private val primaryTabs = listOf(
     BottomNavTab(DhadakRoutes.PROFILE, "Profile", Icons.Filled.Person, Icons.Outlined.Person)
 )
 
+private val primaryTabRoutes = primaryTabs.map { it.route }.toSet()
+
 @Composable
 fun DhadakApp(viewModel: MainViewModel) {
     val navController = rememberNavController()
@@ -108,7 +110,7 @@ fun DhadakApp(viewModel: MainViewModel) {
         }
     }
 
-    val isTopLevel = currentRoute in primaryTabs.map { it.route }
+    val isTopLevel = currentRoute in primaryTabRoutes
     val isLiveRecordingView = currentRoute == DhadakRoutes.RECORD && liveState.status != TrackingStatus.IDLE
     val showNavChrome = isTopLevel && !isLiveRecordingView
 
@@ -129,8 +131,14 @@ fun DhadakApp(viewModel: MainViewModel) {
             bottomBar = {
                 AnimatedVisibility(
                     visible = showNavChrome && !useRail,
-                    enter = slideInVertically(initialOffsetY = { it }, animationSpec = tween(220)) + fadeIn(tween(180)),
-                    exit = slideOutVertically(targetOffsetY = { it }, animationSpec = tween(200)) + fadeOut(tween(160))
+                    enter = slideInVertically(
+                        initialOffsetY = { it },
+                        animationSpec = tween(170, easing = FastOutSlowInEasing)
+                    ) + fadeIn(tween(140, easing = FastOutSlowInEasing)),
+                    exit = slideOutVertically(
+                        targetOffsetY = { it },
+                        animationSpec = tween(130, easing = FastOutSlowInEasing)
+                    ) + fadeOut(tween(110))
                 ) {
                     NavigationBar {
                         primaryTabs.forEach { tab ->
@@ -200,9 +208,9 @@ fun DhadakApp(viewModel: MainViewModel) {
                     NavHost(
                         navController = navController,
                         startDestination = DhadakRoutes.HOME,
-                        enterTransition = { fadeIn(animationSpec = tween(200)) },
+                        enterTransition = { fadeIn(animationSpec = tween(140, easing = FastOutSlowInEasing)) },
                         exitTransition = { ExitTransition.None },
-                        popEnterTransition = { fadeIn(animationSpec = tween(200)) },
+                        popEnterTransition = { fadeIn(animationSpec = tween(140, easing = FastOutSlowInEasing)) },
                         popExitTransition = { ExitTransition.None }
                     ) {
                         composable(DhadakRoutes.HOME) {
@@ -253,9 +261,14 @@ fun DhadakApp(viewModel: MainViewModel) {
                         composable(
                             route = DhadakRoutes.ACTIVITY_DETAIL,
                             arguments = listOf(navArgument("activityId") { type = NavType.LongType }),
-                            enterTransition = { fadeIn(animationSpec = tween(180)) },
+                            enterTransition = {
+                                slideInHorizontally(
+                                    initialOffsetX = { it / 14 },
+                                    animationSpec = tween(200, easing = FastOutSlowInEasing)
+                                ) + fadeIn(animationSpec = tween(170, easing = FastOutSlowInEasing))
+                            },
                             exitTransition = { ExitTransition.None },
-                            popEnterTransition = { fadeIn(animationSpec = tween(180)) },
+                            popEnterTransition = { fadeIn(animationSpec = tween(140, easing = FastOutSlowInEasing)) },
                             popExitTransition = { ExitTransition.None }
                         ) { entry ->
                             val id = entry.arguments?.getLong("activityId") ?: 0L

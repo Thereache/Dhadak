@@ -157,6 +157,7 @@ fun RecordScreen(
     var is3DEnabled by remember { mutableStateOf(false) }
     var mapBearing by remember { mutableDoubleStateOf(0.0) }
     var bearingResetSignal by remember { mutableIntStateOf(0) }
+    var compassFollowEnabled by remember { mutableStateOf(false) }
     var showLayersSheet by remember { mutableStateOf(false) }
     var showSportPickerSheet by remember { mutableStateOf(false) }
     var metricsExpanded by remember { mutableStateOf(false) }
@@ -574,6 +575,8 @@ fun RecordScreen(
             }
         } else {
             // PHASE 2: Full-bleed Live Recording Map View (matches 00:09–00:15)
+            val deviceHeading = rememberDeviceHeadingDegrees()
+            val activeCompassBearing = if (compassFollowEnabled) deviceHeading else null
             Box(modifier = Modifier.fillMaxSize()) {
                 OsmMapView(
                     modifier = Modifier.fillMaxSize(),
@@ -587,11 +590,15 @@ fun RecordScreen(
                     followCenter = followCenter,
                     recenterSignal = recenterSignal,
                     tiltDegrees = if (is3DEnabled) 48.0 else 0.0,
+                    compassBearingDegrees = activeCompassBearing,
                     bearingResetSignal = bearingResetSignal,
                     showMyLocation = true,
                     showAttributionChip = false,
                     onBearingChanged = { mapBearing = it },
-                    onUserPanned = { followCenter = false }
+                    onUserPanned = {
+                        followCenter = false
+                        compassFollowEnabled = false
+                    }
                 )
 
                 // Floating top bar: Back circle + Compass / Audio / Watch buttons
@@ -630,9 +637,12 @@ fun RecordScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            val deviceHeading = rememberDeviceHeadingDegrees()
                             val isMapRotated = abs(mapBearing) > 2.0
-                            val compassHeading = if (isMapRotated) mapBearing else (deviceHeading ?: mapBearing)
+                            val compassHeading = when {
+                                compassFollowEnabled && deviceHeading != null -> deviceHeading
+                                isMapRotated -> mapBearing
+                                else -> deviceHeading ?: mapBearing
+                            }
                             Surface(
                                 onClick = { viewModel.setVoiceCues(!prefs.voiceCuesEnabled) },
                                 shape = CircleShape,
@@ -653,7 +663,28 @@ fun RecordScreen(
                             MapCompassBadge(
                                 bearingDegrees = compassHeading,
                                 isMapRotated = isMapRotated,
-                                onResetNorth = { bearingResetSignal++ }
+                                isCompassModeActive = compassFollowEnabled && deviceHeading != null,
+                                onResetNorth = {
+                                    when {
+                                        compassFollowEnabled -> {
+                                            compassFollowEnabled = false
+                                            bearingResetSignal++
+                                            viewModel.emitMessage("Map locked north")
+                                        }
+                                        isMapRotated -> {
+                                            bearingResetSignal++
+                                            viewModel.emitMessage("Map reset north")
+                                        }
+                                        deviceHeading != null -> {
+                                            compassFollowEnabled = true
+                                            viewModel.emitMessage("Compass rotation on")
+                                        }
+                                        else -> {
+                                            bearingResetSignal++
+                                            viewModel.emitMessage("No compass sensor detected")
+                                        }
+                                    }
+                                }
                             )
                         }
                     }

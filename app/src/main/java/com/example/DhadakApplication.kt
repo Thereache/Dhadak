@@ -2,6 +2,7 @@ package com.example
 
 import android.app.Application
 import android.os.Build
+import android.os.Looper
 import com.example.ui.components.ActivityShareCardGenerator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -17,10 +18,14 @@ class DhadakApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        if (!Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
-            MapLibre.getInstance(applicationContext)
-        }
         container = AppContainer(this)
+        if (!Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
+            // Defer native MapLibre init until the main thread finishes rendering the first frame.
+            Looper.myQueue().addIdleHandler {
+                runCatching { MapLibre.getInstance(applicationContext) }
+                false
+            }
+        }
         // Clean up any stale share PNG/GPX exports left in cacheDir/shares/.
         appScope.launch {
             ActivityShareCardGenerator.cleanupShareCache(applicationContext)

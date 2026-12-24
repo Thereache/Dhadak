@@ -39,6 +39,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -83,6 +84,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
 
     val progressSnapshot: StateFlow<ProgressSnapshot> = repo.activities
         .map { WorkoutAnalyzer.computeProgressSnapshot(it) }
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ProgressSnapshot())
 
     val liveTrackingState: StateFlow<LiveTrackingState> = TrackingService.trackingState
@@ -113,12 +115,17 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun selectFollowRoute(route: SavedRouteEntity?) {
-        _selectedFollowRoute.value = route?.let {
-            SelectedFollowRoute(
-                id = it.id,
-                name = it.name,
-                pointsJson = it.pointsJson,
-                points = GeoMath.jsonToPoints(it.pointsJson)
+        if (route == null) {
+            _selectedFollowRoute.value = null
+            return
+        }
+        viewModelScope.launch {
+            val pts = withContext(Dispatchers.Default) { GeoMath.jsonToPoints(route.pointsJson) }
+            _selectedFollowRoute.value = SelectedFollowRoute(
+                id = route.id,
+                name = route.name,
+                pointsJson = route.pointsJson,
+                points = pts
             )
         }
     }

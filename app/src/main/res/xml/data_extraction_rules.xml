@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <!-- No cloud backup: all Dhadak workouts and GPS routes remain local-only.
+         Backups are strictly user-initiated via the local JSON file picker. -->
+    <cloud-backup>
+    </cloud-backup>
+    <device-transfer>
+        <!-- Device-to-device transfer stays empty by default. -->
+    </device-transfer>
+</data-extraction-rules>

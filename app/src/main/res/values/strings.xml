@@ -1,0 +1,17 @@
+<resources>
+    <string name="app_name">Dhadak</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_maps">Maps</string>
+    <string name="nav_record">Record</string>
+    <string name="nav_progress">Progress</string>
+    <string name="nav_profile">Profile</string>
+    <string name="tracking_channel_name">Workout Tracking</string>
+    <string name="tracking_channel_desc">Shows live distance, pace, and elapsed time during an active workout.</string>
+    <string name="alerts_channel_name">Workout &amp; Band Alerts</string>
+    <string name="alerts_channel_desc">Concise distance split, PR, and route cue notifications mirrored to smart bands and watches.</string>
+    <string name="action_pause">Pause</string>
+    <string name="action_resume">Resume</string>
+    <string name="action_stop">Finish</string>
+    <string name="empty_workouts_title">Every beat counts</string>
+    <string name="empty_workouts_subtitle">Start a GPS workout, import a GPX track, or cache an offline OpenStreetMap region before heading out.</string>
+</resources>

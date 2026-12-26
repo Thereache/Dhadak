@@ -90,6 +90,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.db.SavedRouteEntity
 import com.example.data.map.MapBoundingBox
+import com.example.data.map.OfflineMapManager
 import com.example.data.prefs.ThemeMode
 import com.example.domain.model.SimplePoint
 import com.example.domain.model.SportType
@@ -457,6 +458,39 @@ fun MapsScreen(
                             style = TelemetryStyleSmall,
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
+                    }
+                }
+            }
+
+            // Clear inline error banner when an offline download fails
+            val downloadError = downloadProgress.lastError
+            AnimatedVisibility(
+                visible = !downloadProgress.isDownloading && !downloadError.isNullOrBlank(),
+                enter = fadeIn(),
+                exit = fadeOut()
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.96f),
+                    shadowElevation = 4.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = downloadError.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = { viewModel.dismissOfflineDownloadError() }) {
+                            Text("Dismiss", color = MaterialTheme.colorScheme.onErrorContainer)
+                        }
                     }
                 }
             }
@@ -889,8 +923,9 @@ fun MapsScreen(
 
     if (showDownloadDialog) {
         var regionName by remember { mutableStateOf("Home Area") }
-        var minZoom by remember { mutableFloatStateOf(12f) }
-        var maxZoom by remember { mutableFloatStateOf(15f) }
+        var minZoom by remember { mutableFloatStateOf(10f) }
+        var maxZoom by remember { mutableFloatStateOf(14f) }
+        val isOnline = remember(showDownloadDialog) { OfflineMapManager.hasInternetConnection(context) }
         val activeBox = currentBox ?: MapBoundingBox(north = 23.08, east = 72.64, south = 22.96, west = 72.50)
         val estimated = remember(activeBox, minZoom, maxZoom) {
             GeoMath.estimateOsmTiles(
@@ -902,11 +937,26 @@ fun MapsScreen(
                 maxZoom.toInt().coerceAtLeast(minZoom.toInt())
             )
         }
+        val exceedsLimit = estimated > OfflineMapManager.MAX_RECOMMENDED_TILES
         AlertDialog(
             onDismissRequest = { showDownloadDialog = false },
             title = { Text("Download Offline Map") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (!isOnline) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "No internet connection. Connect to Wi-Fi or mobile data before downloading an area.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
                     OutlinedTextField(
                         value = regionName,
                         onValueChange = { regionName = it },
@@ -921,41 +971,48 @@ fun MapsScreen(
                             minZoom = it
                             if (maxZoom < it) maxZoom = it
                         },
-                        valueRange = 10f..16f,
-                        steps = 5
+                        valueRange = 9f..14f,
+                        steps = 4
                     )
                     Text("Max zoom: ${maxZoom.toInt()}", style = MaterialTheme.typography.labelMedium)
                     Slider(
                         value = maxZoom,
                         onValueChange = { maxZoom = it.coerceAtLeast(minZoom) },
-                        valueRange = 11f..17f,
-                        steps = 5
+                        valueRange = 10f..14f,
+                        steps = 3
                     )
                     Text(
                         text = buildString {
-                            append("Estimated: $estimated tiles (~${Formatters.formatBytes(estimated * 18_000L)}). Stored privately with no storage permission needed.")
-                            if (estimated > 600) {
-                                append(" Large area — zoom in or lower max zoom to avoid tile limits.")
+                            if (exceedsLimit) {
+                                append("Area is too large ($estimated tiles). Zoom in on your city/neighborhood or lower max zoom to under ${OfflineMapManager.MAX_RECOMMENDED_TILES} tiles.")
+                            } else {
+                                append("Estimated: $estimated tiles (~${Formatters.formatBytes(estimated * 18_000L)}). Vector tiles stay sharp past zoom 14 via overzooming.")
+                                if (estimated > 600) {
+                                    append(" Large area — consider zooming in for a faster download.")
+                                }
                             }
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (estimated > 600) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (exceedsLimit || estimated > 600) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    showDownloadDialog = false
-                    selectedTab = 1
-                    sheetExpanded = true
-                    viewModel.downloadOfflineRegion(
-                        name = regionName.trim().ifEmpty { "Offline Region" },
-                        box = activeBox,
-                        minZoom = minZoom.toInt(),
-                        maxZoom = maxZoom.toInt().coerceAtLeast(minZoom.toInt()),
-                        isDark = isDark
-                    )
-                }) {
+                Button(
+                    enabled = isOnline && !exceedsLimit,
+                    onClick = {
+                        showDownloadDialog = false
+                        selectedTab = 1
+                        sheetExpanded = true
+                        viewModel.downloadOfflineRegion(
+                            name = regionName.trim().ifEmpty { "Offline Region" },
+                            box = activeBox,
+                            minZoom = minZoom.toInt(),
+                            maxZoom = maxZoom.toInt().coerceAtLeast(minZoom.toInt()),
+                            isDark = isDark
+                        )
+                    }
+                ) {
                     Text("Download")
                 }
             },

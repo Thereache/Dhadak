@@ -3,6 +3,7 @@ package com.example
 import android.app.Application
 import android.os.Build
 import android.os.Looper
+import com.example.data.map.OfflineMapManager
 import com.example.ui.components.ActivityShareCardGenerator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -22,7 +23,10 @@ class DhadakApplication : Application() {
         if (!Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
             // Defer native MapLibre init until the main thread finishes rendering the first frame.
             Looper.myQueue().addIdleHandler {
-                runCatching { MapLibre.getInstance(applicationContext) }
+                runCatching {
+                    MapLibre.getInstance(applicationContext)
+                    OfflineMapManager.ensureHttpClientConfigured()
+                }
                 false
             }
         }

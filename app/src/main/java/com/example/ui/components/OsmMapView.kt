@@ -43,6 +43,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.data.map.MapBoundingBox
 import com.example.data.map.MapStyle
+import com.example.data.map.OfflineMapManager
 import com.example.data.prefs.ThemeMode
 import com.example.domain.model.SimplePoint
 import com.example.domain.util.GeoMath
@@ -169,6 +170,7 @@ fun OsmMapView(
     var retryKey by remember { mutableIntStateOf(0) }
     val mapView = remember(retryKey) {
         MapLibre.getInstance(context.applicationContext)
+        OfflineMapManager.ensureHttpClientConfigured()
         val options = MapLibreMapOptions.createFromAttributes(context)
             .textureMode(true)
         MapView(context, options).apply { onCreate(null) }
@@ -596,7 +598,9 @@ fun OsmMapView(
             key(mapView) {
                 AndroidView(
                     factory = { mapView },
-                    onRelease = { view -> view.visibility = View.GONE },
+                    onRelease = { view ->
+                        if (view.isDestroyed) view.visibility = View.GONE
+                    },
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -740,7 +744,6 @@ fun OsmMapView(
                 cameraMoveListener = null
                 cameraIdleListener = null
                 if (!mapView.isDestroyed) {
-                    mapView.visibility = View.GONE
                     if (resumed) {
                         runCatching { mapView.onPause() }
                         resumed = false
@@ -749,6 +752,7 @@ fun OsmMapView(
                         runCatching { mapView.onStop() }
                         started = false
                     }
+                    mapView.visibility = View.GONE
                     runCatching { mapView.onDestroy() }
                 }
             }

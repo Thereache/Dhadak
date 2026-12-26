@@ -19,6 +19,16 @@ enum class MapStyle(
         else -> styleUri
     }
 
+    /**
+     * MapLibre's native OfflineTilePyramidRegionDefinition expects an https:// style URI;
+     * passing asset:// can crash or fail silently. Positron shares the same OpenFreeMap
+     * vector tiles, sprites, and fonts as the bundled dark style.
+     */
+    fun resolveOfflineStyleUri(isDark: Boolean): String {
+        val resolved = resolveStyleUri(isDark)
+        return if (resolved.startsWith("https://")) resolved else AUTO.styleUri
+    }
+
     companion object {
         fun fromName(name: String?): MapStyle =
             entries.firstOrNull { it.name == name } ?: AUTO

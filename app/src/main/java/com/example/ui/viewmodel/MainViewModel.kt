@@ -294,6 +294,10 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         emitMessage("Download cancelled.")
     }
 
+    fun dismissOfflineDownloadError() {
+        mapManager.clearDownloadError()
+    }
+
     fun deleteOfflineRegion(region: OfflineMapRegionEntity) {
         viewModelScope.launch {
             mapManager.deleteNativeRegion(region)

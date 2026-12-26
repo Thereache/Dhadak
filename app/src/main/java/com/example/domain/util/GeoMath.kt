@@ -211,17 +211,19 @@ object GeoMath {
         val s = south.coerceIn(-85.0, 85.0)
         val e = east.coerceIn(-180.0, 180.0)
         val w = west.coerceIn(-180.0, 180.0)
-        var total = 0
+        var total = 0L
         for (z in minZoom.coerceAtLeast(1)..maxZoom.coerceAtMost(19)) {
-            val x1 = lonToTileX(minOf(w, e), z)
-            val x2 = lonToTileX(maxOf(w, e), z)
-            val y1 = latToTileY(maxOf(n, s), z)
-            val y2 = latToTileY(minOf(n, s), z)
-            val count = (x2 - x1 + 1).coerceAtLeast(1) * (y2 - y1 + 1).coerceAtLeast(1)
+            val x1 = lonToTileX(minOf(w, e), z).toLong()
+            val x2 = lonToTileX(maxOf(w, e), z).toLong()
+            val y1 = latToTileY(maxOf(n, s), z).toLong()
+            val y2 = latToTileY(minOf(n, s), z).toLong()
+            val width = (x2 - x1 + 1L).coerceAtLeast(1L)
+            val height = (y2 - y1 + 1L).coerceAtLeast(1L)
+            val count = width * height
             total += count
-            if (total > 50_000) return total
+            if (total > 50_000L) return 50_001
         }
-        return total
+        return total.toInt()
     }
 
     private fun lonToTileX(lon: Double, zoom: Int): Int {

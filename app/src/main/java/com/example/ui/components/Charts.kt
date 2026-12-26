@@ -40,9 +40,11 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.prefs.UnitSystem
 import com.example.domain.model.DayActivitySummary
 import com.example.domain.model.SimplePoint
@@ -223,7 +225,7 @@ fun WeeklyBarChart(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    text = "$formattedVal · ${selBucket.activityCount} workouts",
+                    text = "$formattedVal · ${pluralStringResource(R.plurals.workout_count, selBucket.activityCount, selBucket.activityCount)}",
                     style = TelemetryStyleSmall,
                     color = MaterialTheme.colorScheme.primary
                 )

@@ -34,11 +34,11 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -123,7 +123,7 @@ fun HomeScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "DHADAK",
                         style = MaterialTheme.typography.headlineLarge,
@@ -136,14 +136,22 @@ fun HomeScreen(
                     )
                 }
 
-                IconButton(
+                TextButton(
                     onClick = { importGpxLauncher.launch(arrayOf("*/*")) },
                     modifier = Modifier.testTag("home_import_gpx_button")
                 ) {
                     Icon(
                         imageVector = Icons.Default.FileUpload,
-                        contentDescription = "Import GPX workout",
-                        tint = MaterialTheme.colorScheme.onSurface
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "Import GPX",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1
                     )
                 }
             }

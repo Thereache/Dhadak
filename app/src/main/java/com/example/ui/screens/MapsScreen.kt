@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -91,7 +92,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -352,6 +355,14 @@ fun MapsScreen(
         previewRoute?.let { decodedRoutes[it.id] }.orEmpty()
     }
 
+    val density = LocalDensity.current
+    val isCompactEmpty = !sheetExpanded && !(selectedTab == 0 && filteredRoutes.isNotEmpty())
+    val isExpandedEmpty = sheetExpanded && (
+        (selectedTab == 0 && !isRoutesLoading && filteredRoutes.isEmpty()) ||
+            (selectedTab == 1 && !isRegionsLoading && regions.isEmpty())
+        )
+    val shouldWrapSheetHeight = isCompactEmpty || isExpandedEmpty
+
     val sheetTargetHeight by animateDpAsState(
         targetValue = if (sheetExpanded) 430.dp else 184.dp,
         animationSpec = spring(
@@ -360,6 +371,8 @@ fun MapsScreen(
         ),
         label = "maps_sheet_height"
     )
+    var measuredSheetHeightDp by remember { mutableStateOf(184.dp) }
+    val controlsBottomOffset = if (shouldWrapSheetHeight) measuredSheetHeightDp else sheetTargetHeight
 
     val isCompassMode = cameraMode == MapCameraMode.COMPASS
     val navHeading = rememberNavigationHeadingDegrees(
@@ -661,14 +674,14 @@ fun MapsScreen(
         MapAttributionIconButton(
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(start = 10.dp, bottom = sheetTargetHeight + 8.dp)
+                .padding(start = 10.dp, bottom = controlsBottomOffset + 8.dp)
         )
 
         // Right-side floating controls + action pill stack sitting above the sheet
         Column(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 12.dp, bottom = sheetTargetHeight + 10.dp),
+                .padding(end = 12.dp, bottom = controlsBottomOffset + 10.dp),
             horizontalAlignment = Alignment.End,
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -765,14 +778,28 @@ fun MapsScreen(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(sheetTargetHeight)
+                .then(
+                    if (shouldWrapSheetHeight) Modifier.wrapContentHeight()
+                    else Modifier.height(sheetTargetHeight)
+                )
+                .onSizeChanged { size ->
+                    measuredSheetHeightDp = with(density) { size.height.toDp() }
+                }
                 .align(Alignment.BottomCenter),
             shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
             color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp,
+            tonalElevation = 0.dp,
             shadowElevation = 12.dp
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
+            Column(
+                modifier = if (shouldWrapSheetHeight) {
+                    Modifier
+                        .fillMaxWidth()
+                        .wrapContentHeight()
+                } else {
+                    Modifier.fillMaxSize()
+                }
+            ) {
                 // Drag / tap handle bar
                 Box(
                     modifier = Modifier
@@ -827,9 +854,9 @@ fun MapsScreen(
                     } else {
                         Column(
                             modifier = Modifier
-                                .fillMaxSize()
+                                .fillMaxWidth()
                                 .clickable { sheetExpanded = true }
-                                .padding(horizontal = 20.dp, vertical = 8.dp),
+                                .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 18.dp),
                             verticalArrangement = Arrangement.Center
                         ) {
                             Text(
@@ -872,71 +899,76 @@ fun MapsScreen(
                     }
 
                     if (selectedTab == 0) {
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            if (isRoutesLoading) {
-                                item {
-                                    Card(
-                                        shape = MaterialTheme.shapes.large,
-                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                        if (!isRoutesLoading && filteredRoutes.isEmpty()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp)
+                            ) {
+                                Card(
+                                    shape = MaterialTheme.shapes.large,
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+                                ) {
+                                    Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .testTag("maps_routes_loading")
+                                            .padding(20.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
                                     ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(20.dp),
-                                            horizontalArrangement = Arrangement.Center,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                                            Spacer(Modifier.width(12.dp))
-                                            Text(
-                                                text = stringResource(R.string.loading_routes),
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
+                                        Icon(
+                                            Icons.Default.Route,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(34.dp)
+                                        )
+                                        Spacer(Modifier.height(8.dp))
+                                        Text(
+                                            if (routes.isEmpty()) "No saved routes yet" else "No matching routes",
+                                            style = MaterialTheme.typography.titleMedium
+                                        )
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(
+                                            if (routes.isEmpty()) "Import a GPX file or convert any past workout into a followable route."
+                                            else "Try clearing your search or sport filter.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                     }
                                 }
-                            } else if (filteredRoutes.isEmpty()) {
-                                item {
-                                    Card(
-                                        shape = MaterialTheme.shapes.large,
-                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
-                                    ) {
-                                        Column(
+                            }
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                if (isRoutesLoading) {
+                                    item {
+                                        Card(
+                                            shape = MaterialTheme.shapes.large,
+                                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(20.dp),
-                                            horizontalAlignment = Alignment.CenterHorizontally
+                                                .testTag("maps_routes_loading")
                                         ) {
-                                            Icon(
-                                                Icons.Default.Route,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(34.dp)
-                                            )
-                                            Spacer(Modifier.height(8.dp))
-                                            Text(
-                                                if (routes.isEmpty()) "No saved routes yet" else "No matching routes",
-                                                style = MaterialTheme.typography.titleMedium
-                                            )
-                                            Spacer(Modifier.height(4.dp))
-                                            Text(
-                                                if (routes.isEmpty()) "Import a GPX file or convert any past workout into a followable route."
-                                                else "Try clearing your search or sport filter.",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(20.dp),
+                                                horizontalArrangement = Arrangement.Center,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                                                Spacer(Modifier.width(12.dp))
+                                                Text(
+                                                    text = stringResource(R.string.loading_routes),
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
                                         }
                                     }
-                                }
-                            } else {
+                                } else {
                                 items(filteredRoutes, key = { it.id }) { route ->
                                     val sport = SportType.fromCode(route.sportCode)
                                     val pts = decodedRoutes[route.id].orEmpty()
@@ -999,15 +1031,17 @@ fun MapsScreen(
                                         }
                                     }
                                 }
+                                }
                             }
                         }
                     } else {
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            item {
+                        if (!isRegionsLoading && regions.isEmpty()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
                                 OutlinedButton(
                                     onClick = { viewModel.clearTileCache() },
                                     modifier = Modifier
@@ -1019,63 +1053,79 @@ fun MapsScreen(
                                     Spacer(Modifier.width(8.dp))
                                     Text("Clear Cached Tiles (${Formatters.formatBytes(cacheSizeBytes)})")
                                 }
-                            }
-                            if (isRegionsLoading) {
-                                item {
-                                    Card(
-                                        shape = MaterialTheme.shapes.large,
-                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                                Card(
+                                    shape = MaterialTheme.shapes.large,
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+                                ) {
+                                    Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .testTag("maps_regions_loading")
+                                            .padding(20.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
                                     ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(20.dp),
-                                            horizontalArrangement = Arrangement.Center,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                                            Spacer(Modifier.width(12.dp))
-                                            Text(
-                                                text = stringResource(R.string.loading_offline_areas),
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
+                                        Icon(
+                                            Icons.Default.CloudDownload,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(34.dp)
+                                        )
+                                        Spacer(Modifier.height(8.dp))
+                                        Text("No downloaded areas", style = MaterialTheme.typography.titleMedium)
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(
+                                            "Pan and zoom the map, then tap \"Save Area\" to download OpenStreetMap tiles for offline workouts.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                     }
                                 }
-                            } else if (regions.isEmpty()) {
+                            }
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
                                 item {
-                                    Card(
-                                        shape = MaterialTheme.shapes.large,
-                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+                                    OutlinedButton(
+                                        onClick = { viewModel.clearTileCache() },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("clear_tile_cache_button")
                                     ) {
-                                        Column(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(20.dp),
-                                            horizontalAlignment = Alignment.CenterHorizontally
-                                        ) {
-                                            Icon(
-                                                Icons.Default.CloudDownload,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(34.dp)
-                                            )
-                                            Spacer(Modifier.height(8.dp))
-                                            Text("No downloaded areas", style = MaterialTheme.typography.titleMedium)
-                                            Spacer(Modifier.height(4.dp))
-                                            Text(
-                                                "Pan and zoom the map, then tap \"Save Area\" to download OpenStreetMap tiles for offline workouts.",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
+                                        Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Clear Cached Tiles (${Formatters.formatBytes(cacheSizeBytes)})")
                                     }
                                 }
-                            } else {
+                                if (isRegionsLoading) {
+                                    item {
+                                        Card(
+                                            shape = MaterialTheme.shapes.large,
+                                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("maps_regions_loading")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(20.dp),
+                                                horizontalArrangement = Arrangement.Center,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                                                Spacer(Modifier.width(12.dp))
+                                                Text(
+                                                    text = stringResource(R.string.loading_offline_areas),
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    }
+                                } else {
                                 items(regions, key = { it.id }) { region ->
                                     Card(
                                         shape = MaterialTheme.shapes.large,
@@ -1105,6 +1155,7 @@ fun MapsScreen(
                                                 Icon(Icons.Default.Delete, contentDescription = "Remove region")
                                             }
                                         }
+                                    }
                                     }
                                 }
                             }

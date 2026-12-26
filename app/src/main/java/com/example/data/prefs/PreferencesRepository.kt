@@ -58,7 +58,8 @@ data class UserPreferences(
     val backupFolderLabel: String? = null,
     val lastBackupAtMs: Long = 0L,
     val lastBackupSucceeded: Boolean? = null,
-    val lastBackupMessage: String = ""
+    val lastBackupMessage: String = "",
+    val lastSuccessfulBackupAtMs: Long = 0L
 )
 
 class PreferencesRepository(private val context: Context) {
@@ -84,6 +85,7 @@ class PreferencesRepository(private val context: Context) {
         val LAST_BACKUP_AT_MS = longPreferencesKey("last_backup_at_ms")
         val LAST_BACKUP_SUCCEEDED = booleanPreferencesKey("last_backup_succeeded")
         val LAST_BACKUP_MESSAGE = stringPreferencesKey("last_backup_message")
+        val LAST_SUCCESSFUL_BACKUP_AT_MS = longPreferencesKey("last_successful_backup_at_ms")
     }
 
     val preferences: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
@@ -109,7 +111,9 @@ class PreferencesRepository(private val context: Context) {
             backupFolderLabel = prefs[Keys.BACKUP_FOLDER_LABEL]?.takeIf { it.isNotBlank() },
             lastBackupAtMs = prefs[Keys.LAST_BACKUP_AT_MS] ?: 0L,
             lastBackupSucceeded = prefs[Keys.LAST_BACKUP_SUCCEEDED],
-            lastBackupMessage = prefs[Keys.LAST_BACKUP_MESSAGE].orEmpty()
+            lastBackupMessage = prefs[Keys.LAST_BACKUP_MESSAGE].orEmpty(),
+            lastSuccessfulBackupAtMs = prefs[Keys.LAST_SUCCESSFUL_BACKUP_AT_MS]
+                ?: if (prefs[Keys.LAST_BACKUP_SUCCEEDED] == true) (prefs[Keys.LAST_BACKUP_AT_MS] ?: 0L) else 0L
         )
     }
 
@@ -187,6 +191,15 @@ class PreferencesRepository(private val context: Context) {
             it[Keys.LAST_BACKUP_AT_MS] = timestampMs
             it[Keys.LAST_BACKUP_SUCCEEDED] = succeeded
             it[Keys.LAST_BACKUP_MESSAGE] = message.take(240)
+            if (succeeded) {
+                it[Keys.LAST_SUCCESSFUL_BACKUP_AT_MS] = timestampMs
+            }
+        }
+    }
+
+    suspend fun recordSuccessfulBackup(timestampMs: Long) {
+        context.dataStore.edit {
+            it[Keys.LAST_SUCCESSFUL_BACKUP_AT_MS] = timestampMs
         }
     }
 

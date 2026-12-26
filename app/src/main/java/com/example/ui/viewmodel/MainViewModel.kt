@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.AppContainer
+import com.example.R
 import com.example.data.db.ActivityEntity
 import com.example.data.db.GearItemEntity
 import com.example.data.db.LocalSegmentEntity
@@ -473,6 +474,9 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                     LocalErrorLogger.error("BackupExport", "Manual backup write failed", err)
                 }.getOrDefault(false)
             }
+            if (ok) {
+                prefsRepo.recordSuccessfulBackup(System.currentTimeMillis())
+            }
             emitMessage(if (ok) "Offline backup saved." else "Could not write backup file.")
         }
     }
@@ -493,7 +497,15 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 return@launch
             }
             repo.restoreFullBackupJson(json)
-                .onSuccess { count -> emitMessage("Restored $count activities from backup.") }
+                .onSuccess { count ->
+                    emitMessage(
+                        context.resources.getQuantityString(
+                            R.plurals.restored_activities_message,
+                            count,
+                            count
+                        )
+                    )
+                }
                 .onFailure { err ->
                     LocalErrorLogger.error("BackupRestore", "Restore failed: ${err.message}", err)
                     emitMessage(err.message ?: "Restore failed.")

@@ -483,6 +483,20 @@ fun ProfileScreen(
                         }
                     }
 
+                    Text(
+                        text = if (prefs.lastSuccessfulBackupAtMs > 0L) {
+                            stringResource(
+                                R.string.last_successful_backup_format,
+                                Formatters.formatShortDate(prefs.lastSuccessfulBackupAtMs)
+                            )
+                        } else {
+                            stringResource(R.string.last_successful_backup_never)
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("last_successful_backup_text")
+                    )
+
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
 
                     Text(

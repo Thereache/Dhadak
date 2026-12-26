@@ -59,6 +59,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -83,6 +84,11 @@ import com.example.ui.viewmodel.MainViewModel
 import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
+import kotlin.math.abs
+import kotlin.math.floor
+import kotlin.math.log10
+import kotlin.math.pow
+import kotlin.math.roundToInt
 
 @Composable
 fun ProgressScreen(
@@ -129,7 +135,7 @@ fun ProgressScreen(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${progress.totalActivities} workouts · ${Formatters.formatDistance(progress.totalDistanceMeters, prefs.unitSystem, 1)}",
+                    text = "${pluralStringResource(R.plurals.workout_count, progress.totalActivities, progress.totalActivities)} · ${Formatters.formatDistance(progress.totalDistanceMeters, prefs.unitSystem, 1)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -146,18 +152,24 @@ fun ProgressScreen(
             Tab(
                 selected = selectedTab == 0,
                 onClick = { selectedTab = 0 },
+                selectedContentColor = MaterialTheme.colorScheme.primary,
+                unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 text = { Text("Progress", fontWeight = if (selectedTab == 0) FontWeight.Bold else FontWeight.Normal) },
                 modifier = Modifier.testTag("progress_tab_stats")
             )
             Tab(
                 selected = selectedTab == 1,
                 onClick = { selectedTab = 1 },
+                selectedContentColor = MaterialTheme.colorScheme.primary,
+                unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 text = { Text(if (isPrsLoading) "PRs" else "PRs (${prs.size})", fontWeight = if (selectedTab == 1) FontWeight.Bold else FontWeight.Normal) },
                 modifier = Modifier.testTag("progress_tab_prs")
             )
             Tab(
                 selected = selectedTab == 2,
                 onClick = { selectedTab = 2 },
+                selectedContentColor = MaterialTheme.colorScheme.primary,
+                unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 text = { Text(if (isSegmentsLoading) "Segments" else "Segments (${segments.size})", fontWeight = if (selectedTab == 2) FontWeight.Bold else FontWeight.Normal) },
                 modifier = Modifier.testTag("progress_tab_segments")
             )
@@ -187,7 +199,7 @@ fun ProgressScreen(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "${progress.weeklyCount} activities",
+                                    text = pluralStringResource(R.plurals.activity_count, progress.weeklyCount, progress.weeklyCount),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -281,7 +293,7 @@ fun ProgressScreen(
                                         fontWeight = FontWeight.ExtraBold
                                     )
                                     Text(
-                                        text = "Days",
+                                        text = pluralStringResource(R.plurals.day_label, progress.currentStreakDays),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -733,7 +745,8 @@ private fun WeeklyAreaLineChart(
             }.toFloat()
         }
     }
-    val maxVal = (values.maxOrNull() ?: 0f).coerceAtLeast(1f)
+    val rawMax = (values.maxOrNull() ?: 0f)
+    val niceMax = remember(rawMax) { niceChartMax(rawMax) }
     val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
     val unitSuffix = when (metric) {
         "TIME" -> "m"
@@ -768,7 +781,7 @@ private fun WeeklyAreaLineChart(
                 val stepX = if (values.size > 1) w / (values.size - 1) else 0f
                 val pts = values.mapIndexed { idx, v ->
                     val x = if (values.size > 1) idx * stepX else w / 2f
-                    val y = topPad + chartH * (1f - (v / maxVal).coerceIn(0f, 1f))
+                    val y = topPad + chartH * (1f - (v / niceMax).coerceIn(0f, 1f))
                     Offset(x, y)
                 }
 
@@ -814,8 +827,8 @@ private fun WeeklyAreaLineChart(
                 verticalArrangement = Arrangement.SpaceBetween,
                 horizontalAlignment = Alignment.End
             ) {
-                Text("${maxVal.toInt()} $unitSuffix", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("${(maxVal / 2f).toInt()} $unitSuffix", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("${formatAxisValue(niceMax)} $unitSuffix", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("${formatAxisValue(niceMax / 2f)} $unitSuffix", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text("0 $unitSuffix", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
@@ -831,6 +844,34 @@ private fun WeeklyAreaLineChart(
                 Text(buckets.last().label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+    }
+}
+
+private fun niceChartMax(rawMax: Float): Float {
+    if (!rawMax.isFinite() || rawMax <= 0f) return 2f
+    if (rawMax <= 1f) return 1f
+    val exponent = floor(log10(rawMax.toDouble()))
+    val magnitude = 10.0.pow(exponent)
+    val normalized = rawMax / magnitude
+    val niceFactor = when {
+        normalized <= 1.0 -> 1.0
+        normalized <= 2.0 -> 2.0
+        normalized <= 3.0 -> 3.0
+        normalized <= 4.0 -> 4.0
+        normalized <= 5.0 -> 5.0
+        normalized <= 6.0 -> 6.0
+        normalized <= 8.0 -> 8.0
+        else -> 10.0
+    }
+    return (niceFactor * magnitude).toFloat()
+}
+
+private fun formatAxisValue(value: Float): String {
+    val rounded = value.roundToInt()
+    return if (abs(value - rounded) < 0.01f) {
+        rounded.toString()
+    } else {
+        String.format(Locale.US, "%.1f", value).trimEnd('0').trimEnd('.')
     }
 }
 

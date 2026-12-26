@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.map.MapStyle
@@ -26,6 +27,17 @@ enum class UnitSystem(val label: String, val distanceUnit: String, val speedUnit
     IMPERIAL("Imperial (mi)", "mi", "mph", "ft")
 }
 
+enum class BackupSchedule(val label: String) {
+    OFF("Off"),
+    DAILY("Daily"),
+    WEEKLY("Weekly");
+
+    companion object {
+        fun fromName(name: String?): BackupSchedule =
+            entries.firstOrNull { it.name == name } ?: OFF
+    }
+}
+
 data class UserPreferences(
     val athleteName: String = "Athlete",
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
@@ -40,7 +52,13 @@ data class UserPreferences(
     val weeklyTimeGoalMinutes: Double = 180.0,
     val defaultSport: String = "RUN",
     val bodyWeightKg: Double = 70.0,
-    val mapStyle: MapStyle = MapStyle.AUTO
+    val mapStyle: MapStyle = MapStyle.AUTO,
+    val backupSchedule: BackupSchedule = BackupSchedule.OFF,
+    val backupFolderUri: String? = null,
+    val backupFolderLabel: String? = null,
+    val lastBackupAtMs: Long = 0L,
+    val lastBackupSucceeded: Boolean? = null,
+    val lastBackupMessage: String = ""
 )
 
 class PreferencesRepository(private val context: Context) {
@@ -60,6 +78,12 @@ class PreferencesRepository(private val context: Context) {
         val DEFAULT_SPORT = stringPreferencesKey("default_sport")
         val BODY_WEIGHT_KG = doublePreferencesKey("body_weight_kg")
         val MAP_STYLE = stringPreferencesKey("map_style")
+        val BACKUP_SCHEDULE = stringPreferencesKey("backup_schedule")
+        val BACKUP_FOLDER_URI = stringPreferencesKey("backup_folder_uri")
+        val BACKUP_FOLDER_LABEL = stringPreferencesKey("backup_folder_label")
+        val LAST_BACKUP_AT_MS = longPreferencesKey("last_backup_at_ms")
+        val LAST_BACKUP_SUCCEEDED = booleanPreferencesKey("last_backup_succeeded")
+        val LAST_BACKUP_MESSAGE = stringPreferencesKey("last_backup_message")
     }
 
     val preferences: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
@@ -79,7 +103,13 @@ class PreferencesRepository(private val context: Context) {
             weeklyTimeGoalMinutes = prefs[Keys.WEEKLY_TIME_GOAL_MIN] ?: 180.0,
             defaultSport = prefs[Keys.DEFAULT_SPORT] ?: "RUN",
             bodyWeightKg = prefs[Keys.BODY_WEIGHT_KG] ?: 70.0,
-            mapStyle = MapStyle.fromName(prefs[Keys.MAP_STYLE])
+            mapStyle = MapStyle.fromName(prefs[Keys.MAP_STYLE]),
+            backupSchedule = BackupSchedule.fromName(prefs[Keys.BACKUP_SCHEDULE]),
+            backupFolderUri = prefs[Keys.BACKUP_FOLDER_URI]?.takeIf { it.isNotBlank() },
+            backupFolderLabel = prefs[Keys.BACKUP_FOLDER_LABEL]?.takeIf { it.isNotBlank() },
+            lastBackupAtMs = prefs[Keys.LAST_BACKUP_AT_MS] ?: 0L,
+            lastBackupSucceeded = prefs[Keys.LAST_BACKUP_SUCCEEDED],
+            lastBackupMessage = prefs[Keys.LAST_BACKUP_MESSAGE].orEmpty()
         )
     }
 
@@ -134,6 +164,30 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun updateMapStyle(style: MapStyle) {
         context.dataStore.edit { it[Keys.MAP_STYLE] = style.name }
+    }
+
+    suspend fun updateBackupSchedule(schedule: BackupSchedule) {
+        context.dataStore.edit { it[Keys.BACKUP_SCHEDULE] = schedule.name }
+    }
+
+    suspend fun updateBackupFolder(uri: String?, label: String?) {
+        context.dataStore.edit {
+            if (uri.isNullOrBlank()) {
+                it.remove(Keys.BACKUP_FOLDER_URI)
+                it.remove(Keys.BACKUP_FOLDER_LABEL)
+            } else {
+                it[Keys.BACKUP_FOLDER_URI] = uri
+                if (!label.isNullOrBlank()) it[Keys.BACKUP_FOLDER_LABEL] = label else it.remove(Keys.BACKUP_FOLDER_LABEL)
+            }
+        }
+    }
+
+    suspend fun recordBackupResult(timestampMs: Long, succeeded: Boolean, message: String) {
+        context.dataStore.edit {
+            it[Keys.LAST_BACKUP_AT_MS] = timestampMs
+            it[Keys.LAST_BACKUP_SUCCEEDED] = succeeded
+            it[Keys.LAST_BACKUP_MESSAGE] = message.take(240)
+        }
     }
 
     suspend fun restoreAll(prefs: UserPreferences) {

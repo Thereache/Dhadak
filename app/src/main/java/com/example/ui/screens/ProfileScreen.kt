@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DirectionsBike
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Restore
@@ -77,6 +78,7 @@ import com.example.BuildConfig
 import com.example.R
 import com.example.data.db.GearItemEntity
 import com.example.data.map.MapStyle
+import com.example.data.prefs.BackupSchedule
 import com.example.data.prefs.ThemeMode
 import com.example.data.prefs.UnitSystem
 import com.example.domain.model.GearCategory
@@ -109,6 +111,12 @@ fun ProfileScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) viewModel.restoreBackup(context, uri)
+    }
+
+    val backupFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) viewModel.setBackupFolder(context, uri)
     }
 
     LazyColumn(
@@ -451,6 +459,116 @@ fun ProfileScreen(
                             Text("Restore")
                         }
                     }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+                    Text(
+                        text = stringResource(R.string.scheduled_backup_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = stringResource(R.string.scheduled_backup_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.FolderOpen,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = prefs.backupFolderLabel
+                                    ?: stringResource(R.string.scheduled_backup_no_folder),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (prefs.backupFolderUri != null) MaterialTheme.colorScheme.onSurface
+                                else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        TextButton(
+                            onClick = { backupFolderLauncher.launch(null) },
+                            modifier = Modifier.testTag("choose_backup_folder_button")
+                        ) {
+                            Text(
+                                stringResource(
+                                    if (prefs.backupFolderUri == null) R.string.scheduled_backup_choose_folder
+                                    else R.string.scheduled_backup_change_folder
+                                )
+                            )
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        BackupSchedule.entries.forEach { schedule ->
+                            FilterChip(
+                                selected = prefs.backupSchedule == schedule,
+                                onClick = {
+                                    if (schedule != BackupSchedule.OFF && prefs.backupFolderUri.isNullOrBlank()) {
+                                        backupFolderLauncher.launch(null)
+                                    } else {
+                                        viewModel.setBackupSchedule(context, schedule)
+                                    }
+                                },
+                                label = { Text(schedule.label) },
+                                modifier = Modifier.testTag("backup_schedule_${schedule.name.lowercase()}")
+                            )
+                        }
+                    }
+
+                    if (!prefs.backupFolderUri.isNullOrBlank()) {
+                        OutlinedButton(
+                            onClick = { viewModel.runScheduledBackupNow(context) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("run_backup_now_button"),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Default.Backup, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.scheduled_backup_run_now))
+                        }
+                    }
+
+                    val lastSucceeded = prefs.lastBackupSucceeded
+                    val statusText = when {
+                        lastSucceeded == null || prefs.lastBackupAtMs <= 0L ->
+                            stringResource(R.string.scheduled_backup_never)
+                        lastSucceeded ->
+                            stringResource(
+                                R.string.scheduled_backup_success_format,
+                                Formatters.formatShortDate(prefs.lastBackupAtMs),
+                                prefs.lastBackupMessage.ifBlank { "OK" }
+                            )
+                        else ->
+                            stringResource(
+                                R.string.scheduled_backup_failed_format,
+                                Formatters.formatShortDate(prefs.lastBackupAtMs),
+                                prefs.lastBackupMessage.ifBlank { "Unknown error" }
+                            )
+                    }
+                    Text(
+                        text = statusText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = when (lastSucceeded) {
+                            true -> MaterialTheme.colorScheme.tertiary
+                            false -> MaterialTheme.colorScheme.error
+                            null -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.testTag("scheduled_backup_status_text")
+                    )
                 }
             }
         }

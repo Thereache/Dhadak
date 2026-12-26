@@ -28,4 +28,13 @@
     <string name="recover_workout_message">An interrupted %1$s from %2$s was found (%3$s · %4$s · %5$d points). Would you like to recover and save it, or discard it?</string>
     <string name="recover_workout_action">Recover</string>
     <string name="discard_workout_action">Discard</string>
+    <string name="scheduled_backup_title">Scheduled Backup</string>
+    <string name="scheduled_backup_subtitle">Exports JSON to a folder on this device and keeps the last 5 backups.</string>
+    <string name="scheduled_backup_no_folder">No folder selected</string>
+    <string name="scheduled_backup_choose_folder">Choose Folder</string>
+    <string name="scheduled_backup_change_folder">Change</string>
+    <string name="scheduled_backup_run_now">Back Up Now</string>
+    <string name="scheduled_backup_never">Last backup: Never run</string>
+    <string name="scheduled_backup_success_format">Last backup: Succeeded · %1$s (%2$s)</string>
+    <string name="scheduled_backup_failed_format">Last backup: Failed · %1$s (%2$s)</string>
 </resources>

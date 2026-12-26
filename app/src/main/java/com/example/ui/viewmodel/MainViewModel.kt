@@ -1,6 +1,7 @@
 package com.example.ui.viewmodel
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -20,6 +21,9 @@ import com.example.data.gpx.GpxManager
 import com.example.data.map.MapBoundingBox
 import com.example.data.map.MapStyle
 import com.example.data.map.TileDownloadProgress
+import com.example.data.backup.SafBackupWriter
+import com.example.data.backup.ScheduledBackupScheduler
+import com.example.data.prefs.BackupSchedule
 import com.example.data.prefs.ThemeMode
 import com.example.data.prefs.UnitSystem
 import com.example.data.prefs.UserPreferences
@@ -473,6 +477,57 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     fun setMapStyle(style: MapStyle) = viewModelScope.launch {
         prefsRepo.updateMapStyle(style)
         emitMessage("Map style: ${style.label}")
+    }
+
+    fun setBackupFolder(context: Context, uri: Uri) = viewModelScope.launch {
+        val resolver = context.contentResolver
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        val persisted = runCatching {
+            resolver.takePersistableUriPermission(uri, flags)
+            true
+        }.getOrDefault(false)
+        if (!persisted) {
+            emitMessage("Could not save folder permission. Please pick another folder.")
+            return@launch
+        }
+
+        val previousUriStr = preferences.value.backupFolderUri
+        if (!previousUriStr.isNullOrBlank() && previousUriStr != uri.toString()) {
+            runCatching { resolver.releasePersistableUriPermission(Uri.parse(previousUriStr), flags) }
+        }
+
+        val label = SafBackupWriter.extractFolderLabel(uri)
+        prefsRepo.updateBackupFolder(uri.toString(), label)
+        emitMessage("Backup folder set to $label.")
+        val currentSchedule = preferences.value.backupSchedule
+        if (currentSchedule != BackupSchedule.OFF) {
+            ScheduledBackupScheduler.scheduleOrCancel(context, currentSchedule)
+        }
+    }
+
+    fun setBackupSchedule(context: Context, schedule: BackupSchedule) = viewModelScope.launch {
+        if (schedule != BackupSchedule.OFF && preferences.value.backupFolderUri.isNullOrBlank()) {
+            emitMessage("Choose a backup folder first.")
+            return@launch
+        }
+        prefsRepo.updateBackupSchedule(schedule)
+        ScheduledBackupScheduler.scheduleOrCancel(context, schedule)
+        emitMessage(
+            when (schedule) {
+                BackupSchedule.OFF -> "Scheduled backups turned off."
+                BackupSchedule.DAILY -> "Daily backups enabled (keeps last 5)."
+                BackupSchedule.WEEKLY -> "Weekly backups enabled (keeps last 5)."
+            }
+        )
+    }
+
+    fun runScheduledBackupNow(context: Context) {
+        if (preferences.value.backupFolderUri.isNullOrBlank()) {
+            emitMessage("Choose a backup folder first.")
+            return
+        }
+        ScheduledBackupScheduler.runNow(context)
+        emitMessage("Running backup in background…")
     }
 
     class Factory(private val container: AppContainer) : ViewModelProvider.Factory {

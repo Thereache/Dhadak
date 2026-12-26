@@ -17,8 +17,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.domain.model.TrackingStatus
@@ -71,23 +80,103 @@ class MainActivity : ComponentActivity() {
             }
 
             DhadakTheme(themeMode = prefs.themeMode) {
-                when {
-                    isLocked && allowOverLockScreen -> {
-                        LockScreenWorkoutView(
-                            state = liveState,
-                            unitSystem = prefs.unitSystem
-                        )
+                Box(modifier = Modifier.fillMaxSize()) {
+                    // Keep DhadakApp in composition across lock/unlock to preserve nav and screen state,
+                    // while hiding its pixels, pointer targets, and accessibility semantics when locked.
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .then(
+                                if (isLocked) {
+                                    Modifier
+                                        .alpha(0f)
+                                        .clearAndSetSemantics {}
+                                        .pointerInput(Unit) {
+                                            awaitPointerEventScope {
+                                                while (true) {
+                                                    awaitPointerEvent(PointerEventPass.Initial)
+                                                        .changes
+                                                        .forEach { it.consume() }
+                                                }
+                                            }
+                                        }
+                                } else {
+                                    Modifier
+                                }
+                            )
+                    ) {
+                        DhadakApp(viewModel = viewModel)
                     }
-                    isLocked -> {
-                        // Never expose history, routes, maps, or other screens while locked.
+
+                    if (isLocked) {
+                        // Opaque backdrop in the Activity window guarantees zero peek-through.
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .background(MaterialTheme.colorScheme.background)
+                                .pointerInput(Unit) {
+                                    awaitPointerEventScope {
+                                        while (true) {
+                                            awaitPointerEvent(PointerEventPass.Initial)
+                                                .changes
+                                                .forEach { it.consume() }
+                                        }
+                                    }
+                                }
                         )
-                    }
-                    else -> {
-                        DhadakApp(viewModel = viewModel)
+
+                        // Full-screen Dialog sits in a window above any open AlertDialog or ModalBottomSheet.
+                        Dialog(
+                            onDismissRequest = {},
+                            properties = DialogProperties(
+                                dismissOnBackPress = false,
+                                dismissOnClickOutside = false,
+                                usePlatformDefaultWidth = false,
+                                decorFitsSystemWindows = false
+                            )
+                        ) {
+                            val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+                            SideEffect {
+                                dialogWindow?.let { win ->
+                                    win.setDimAmount(0f)
+                                    win.setBackgroundDrawableResource(android.R.color.transparent)
+                                    win.setLayout(
+                                        WindowManager.LayoutParams.MATCH_PARENT,
+                                        WindowManager.LayoutParams.MATCH_PARENT
+                                    )
+                                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) {
+                                        @Suppress("DEPRECATION")
+                                        if (allowOverLockScreen) {
+                                            win.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)
+                                        } else {
+                                            win.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (allowOverLockScreen) {
+                                LockScreenWorkoutView(
+                                    state = liveState,
+                                    unitSystem = prefs.unitSystem
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(MaterialTheme.colorScheme.background)
+                                        .pointerInput(Unit) {
+                                            awaitPointerEventScope {
+                                                while (true) {
+                                                    awaitPointerEvent(PointerEventPass.Initial)
+                                                        .changes
+                                                        .forEach { it.consume() }
+                                                }
+                                            }
+                                        }
+                                )
+                            }
+                        }
                     }
                 }
             }

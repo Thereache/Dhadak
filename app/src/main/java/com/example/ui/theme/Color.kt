@@ -48,6 +48,7 @@ val DarkOnSurfaceVariant = Color(0xFFA2A8B5)
 // Status & Medals
 val StatusErrorLight = Color(0xFFBA1A1A)
 val StatusErrorDark = Color(0xFFFFB4AB)
+val StatusWarningAmber = Color(0xFFF59E0B)
 val GoldMedal = Color(0xFFEAB308)
 val SilverMedal = Color(0xFF94A3B8)
 val BronzeMedal = Color(0xFFCD7F32)

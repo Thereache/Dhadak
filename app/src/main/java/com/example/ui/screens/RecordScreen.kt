@@ -116,6 +116,7 @@ import com.example.ui.components.StatBlock
 import com.example.ui.components.hasDeviceCompassSensor
 import com.example.ui.components.rememberNavigationHeadingDegrees
 import com.example.ui.components.sportIcon
+import com.example.ui.theme.StatusWarningAmber
 import com.example.ui.theme.TelemetryStyleMedium
 import com.example.ui.theme.TelemetryStyleSmall
 import com.example.ui.viewmodel.MainViewModel
@@ -387,11 +388,13 @@ fun RecordScreen(
                     val readyLabel = when {
                         !locationGranted -> "Tap Start for GPS"
                         previewLocation == null -> "Searching GPS"
+                        displayedGpsQuality == GpsSignalQuality.WEAK -> "Weak GPS"
                         else -> "Ready · GPS"
                     }
                     val readyColor = when {
                         !locationGranted -> MaterialTheme.colorScheme.error
                         previewLocation == null -> MaterialTheme.colorScheme.primary
+                        displayedGpsQuality == GpsSignalQuality.WEAK -> StatusWarningAmber
                         else -> MaterialTheme.colorScheme.tertiary
                     }
                     PulseStatusChip(

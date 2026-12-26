@@ -12,6 +12,7 @@ import android.location.LocationRequest
 import android.os.Build
 import android.os.Bundle
 import android.os.Looper
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -94,11 +95,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
 import com.example.domain.model.GpsSignalQuality
 import com.example.domain.model.LiveTrackingState
 import com.example.domain.model.SimplePoint
@@ -182,6 +186,8 @@ fun RecordScreen(
     var previewAccuracyMeters by remember { mutableStateOf<Float?>(null) }
     var previewLastFixAtMs by remember { mutableLongStateOf(0L) }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var countdownSport by remember { mutableStateOf<SportType?>(null) }
+    var countdownValue by remember { mutableIntStateOf(3) }
 
     val startRecordingForSport: (SportType) -> Unit = { sport ->
         selectedSport = sport
@@ -199,6 +205,16 @@ fun RecordScreen(
         )
     }
 
+    val isActive = liveState.status != TrackingStatus.IDLE
+
+    val beginCountdown: (SportType) -> Unit = { sport ->
+        if (!isActive && countdownSport == null) {
+            selectedSport = sport
+            countdownValue = 3
+            countdownSport = sport
+        }
+    }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { result ->
@@ -210,7 +226,7 @@ fun RecordScreen(
             recenterSignal++
             pendingStartSport?.let { sport ->
                 pendingStartSport = null
-                startRecordingForSport(sport)
+                beginCountdown(sport)
             }
         } else {
             pendingStartSport = null
@@ -222,7 +238,7 @@ fun RecordScreen(
         if (hasLocationPermission()) {
             locationGranted = true
             permissionDeniedNote = false
-            if (startSport != null) startRecordingForSport(startSport) else recenterSignal++
+            if (startSport != null) beginCountdown(startSport) else recenterSignal++
         } else {
             pendingStartSport = startSport
             val perms = buildList {
@@ -236,7 +252,6 @@ fun RecordScreen(
         }
     }
 
-    val isActive = liveState.status != TrackingStatus.IDLE
     val isPaused = liveState.status == TrackingStatus.PAUSED
     val activeRoutePts = if (isActive) liveState.followRoutePoints else followRoute?.points.orEmpty()
     val activeSport = if (isActive) liveState.sport else selectedSport
@@ -377,6 +392,37 @@ fun RecordScreen(
         ).signalQuality
     }
 
+    LaunchedEffect(countdownSport) {
+        val sport = countdownSport ?: return@LaunchedEffect
+        countdownValue = 3
+        delay(1000L)
+        countdownValue = 2
+        delay(1000L)
+        countdownValue = 1
+        delay(1000L)
+        countdownSport = null
+        startRecordingForSport(sport)
+    }
+
+    val readyLabel = when {
+        !locationGranted -> "Tap Start for GPS"
+        displayedGpsQuality == GpsSignalQuality.SEARCHING -> "Searching GPS"
+        displayedGpsQuality == GpsSignalQuality.WEAK -> "Weak GPS"
+        else -> "Strong GPS"
+    }
+    val readyColor = when {
+        !locationGranted -> MaterialTheme.colorScheme.error
+        displayedGpsQuality == GpsSignalQuality.SEARCHING -> MaterialTheme.colorScheme.primary
+        displayedGpsQuality == GpsSignalQuality.WEAK -> StatusWarningAmber
+        else -> MaterialTheme.colorScheme.tertiary
+    }
+    val readyPulsing = locationGranted && displayedGpsQuality == GpsSignalQuality.SEARCHING
+
+    BackHandler(enabled = countdownSport != null) {
+        countdownSport = null
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
     // Smooth transition between the clean pre-start Sport Picker and the full-bleed Live Recording map.
     AnimatedContent(
         targetState = isActive,
@@ -406,22 +452,10 @@ fun RecordScreen(
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onBackground
                     )
-                    val readyLabel = when {
-                        !locationGranted -> "Tap Start for GPS"
-                        displayedGpsQuality == GpsSignalQuality.SEARCHING -> "Searching GPS"
-                        displayedGpsQuality == GpsSignalQuality.WEAK -> "Weak GPS"
-                        else -> "Strong GPS"
-                    }
-                    val readyColor = when {
-                        !locationGranted -> MaterialTheme.colorScheme.error
-                        displayedGpsQuality == GpsSignalQuality.SEARCHING -> MaterialTheme.colorScheme.primary
-                        displayedGpsQuality == GpsSignalQuality.WEAK -> StatusWarningAmber
-                        else -> MaterialTheme.colorScheme.tertiary
-                    }
                     PulseStatusChip(
                         label = readyLabel,
                         dotColor = readyColor,
-                        isPulsing = locationGranted && displayedGpsQuality == GpsSignalQuality.SEARCHING
+                        isPulsing = readyPulsing
                     )
                 }
 
@@ -1079,6 +1113,64 @@ fun RecordScreen(
                 }
             }
         }
+    }
+
+    val activeCountdownSport = countdownSport
+    if (activeCountdownSport != null) {
+        Surface(
+            color = MaterialTheme.colorScheme.background.copy(alpha = 0.96f),
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable(enabled = true, onClick = {})
+                .testTag("record_countdown_overlay")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 24.dp, vertical = 32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    text = stringResource(R.string.countdown_starting_format, activeCountdownSport.label),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(24.dp))
+                Text(
+                    text = countdownValue.toString(),
+                    style = MaterialTheme.typography.displayLarge.copy(fontSize = 96.sp),
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.testTag("record_countdown_value")
+                )
+                Spacer(Modifier.height(24.dp))
+                PulseStatusChip(
+                    label = readyLabel,
+                    dotColor = readyColor,
+                    isPulsing = readyPulsing
+                )
+                Spacer(Modifier.height(40.dp))
+                OutlinedButton(
+                    onClick = { countdownSport = null },
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier
+                        .heightIn(min = 52.dp)
+                        .testTag("record_countdown_cancel_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.countdown_cancel),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.padding(horizontal = 24.dp)
+                    )
+                }
+            }
+        }
+    }
     }
 
     if (showLayersSheet) {

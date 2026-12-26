@@ -48,6 +48,7 @@ data class UserPreferences(
     val voiceCueIntervalKm: Double = 1.0,
     val bandAlertsEnabled: Boolean = true,
     val offRouteAlertsEnabled: Boolean = true,
+    val showOnLockScreenEnabled: Boolean = false,
     val minGpsAccuracyMeters: Float = 25f,
     val weeklyDistanceGoalKm: Double = 25.0,
     val weeklyTimeGoalMinutes: Double = 180.0,
@@ -75,6 +76,7 @@ class PreferencesRepository(private val context: Context) {
         val VOICE_CUE_INTERVAL_KM = doublePreferencesKey("voice_cue_interval_km")
         val BAND_ALERTS_ENABLED = booleanPreferencesKey("band_alerts_enabled")
         val OFF_ROUTE_ALERTS_ENABLED = booleanPreferencesKey("off_route_alerts_enabled")
+        val SHOW_ON_LOCK_SCREEN_ENABLED = booleanPreferencesKey("show_on_lock_screen_enabled")
         val MIN_GPS_ACCURACY = floatPreferencesKey("min_gps_accuracy")
         val WEEKLY_DISTANCE_GOAL_KM = doublePreferencesKey("weekly_distance_goal_km")
         val WEEKLY_TIME_GOAL_MIN = doublePreferencesKey("weekly_time_goal_min")
@@ -103,6 +105,7 @@ class PreferencesRepository(private val context: Context) {
             voiceCueIntervalKm = prefs[Keys.VOICE_CUE_INTERVAL_KM] ?: 1.0,
             bandAlertsEnabled = prefs[Keys.BAND_ALERTS_ENABLED] ?: true,
             offRouteAlertsEnabled = prefs[Keys.OFF_ROUTE_ALERTS_ENABLED] ?: true,
+            showOnLockScreenEnabled = prefs[Keys.SHOW_ON_LOCK_SCREEN_ENABLED] ?: false,
             minGpsAccuracyMeters = prefs[Keys.MIN_GPS_ACCURACY] ?: 25f,
             weeklyDistanceGoalKm = prefs[Keys.WEEKLY_DISTANCE_GOAL_KM] ?: 25.0,
             weeklyTimeGoalMinutes = prefs[Keys.WEEKLY_TIME_GOAL_MIN] ?: 180.0,
@@ -152,6 +155,10 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun updateOffRouteAlerts(enabled: Boolean) {
         context.dataStore.edit { it[Keys.OFF_ROUTE_ALERTS_ENABLED] = enabled }
+    }
+
+    suspend fun updateShowOnLockScreen(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SHOW_ON_LOCK_SCREEN_ENABLED] = enabled }
     }
 
     suspend fun updateMinGpsAccuracy(meters: Float) {
@@ -221,6 +228,7 @@ class PreferencesRepository(private val context: Context) {
             it[Keys.VOICE_CUE_INTERVAL_KM] = prefs.voiceCueIntervalKm
             it[Keys.BAND_ALERTS_ENABLED] = prefs.bandAlertsEnabled
             it[Keys.OFF_ROUTE_ALERTS_ENABLED] = prefs.offRouteAlertsEnabled
+            it[Keys.SHOW_ON_LOCK_SCREEN_ENABLED] = prefs.showOnLockScreenEnabled
             it[Keys.MIN_GPS_ACCURACY] = prefs.minGpsAccuracyMeters
             it[Keys.WEEKLY_DISTANCE_GOAL_KM] = prefs.weeklyDistanceGoalKm
             it[Keys.WEEKLY_TIME_GOAL_MIN] = prefs.weeklyTimeGoalMinutes

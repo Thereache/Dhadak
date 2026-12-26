@@ -60,6 +60,7 @@ object BackupManager {
             put("voiceCueIntervalKm", payload.preferences.voiceCueIntervalKm)
             put("bandAlertsEnabled", payload.preferences.bandAlertsEnabled)
             put("offRouteAlertsEnabled", payload.preferences.offRouteAlertsEnabled)
+            put("showOnLockScreenEnabled", payload.preferences.showOnLockScreenEnabled)
             put("minGpsAccuracyMeters", payload.preferences.minGpsAccuracyMeters.toDouble())
             put("weeklyDistanceGoalKm", payload.preferences.weeklyDistanceGoalKm)
             put("weeklyTimeGoalMinutes", payload.preferences.weeklyTimeGoalMinutes)
@@ -199,6 +200,7 @@ object BackupManager {
                 voiceCueIntervalKm = finiteDouble(prefObj, "voiceCueIntervalKm", 1.0).coerceIn(0.25, 10.0),
                 bandAlertsEnabled = prefObj.optBoolean("bandAlertsEnabled", true),
                 offRouteAlertsEnabled = prefObj.optBoolean("offRouteAlertsEnabled", true),
+                showOnLockScreenEnabled = prefObj.optBoolean("showOnLockScreenEnabled", false),
                 minGpsAccuracyMeters = finiteDouble(prefObj, "minGpsAccuracyMeters", 25.0).toFloat().coerceIn(5f, 100f),
                 weeklyDistanceGoalKm = finiteDouble(prefObj, "weeklyDistanceGoalKm", 25.0).coerceAtLeast(1.0),
                 weeklyTimeGoalMinutes = finiteDouble(prefObj, "weeklyTimeGoalMinutes", 180.0).coerceAtLeast(15.0),

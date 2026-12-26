@@ -25,6 +25,20 @@ class DhadakLocalErrorLoggerTest {
     }
 
     @Test
+    fun sanitize_redactsJsonCompactCoordsAndTilePaths() {
+        val raw = """{"lat": 37.7749, "la":23.0225, "lo":72.5714} pos=19.07 72.87 url=https://tiles.openfreemap.org/planet/14/11495/7130.pbf"""
+        val safe = LocalErrorLogger.sanitize(raw)
+
+        assertFalse(safe.contains("37.7749"))
+        assertFalse(safe.contains("23.0225"))
+        assertFalse(safe.contains("72.5714"))
+        assertFalse(safe.contains("19.07"))
+        assertFalse(safe.contains("72.87"))
+        assertFalse(safe.contains("14/11495/7130"))
+        assertTrue(safe.contains("/<tile>"))
+    }
+
+    @Test
     fun appendToFile_capsSizeAndDropsOldestEntries() {
         val dir = createTempDirectory("dhadak_log_test").toFile()
         try {

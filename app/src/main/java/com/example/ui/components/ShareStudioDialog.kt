@@ -93,6 +93,14 @@ fun ShareStudioDialog(
     val bitmapCache = remember(activity.id, activity.title, points, splits, unitSystem) {
         mutableStateMapOf<ShareCardStyle, Bitmap>()
     }
+    androidx.compose.runtime.DisposableEffect(bitmapCache) {
+        onDispose {
+            bitmapCache.values.forEach { bmp ->
+                if (!bmp.isRecycled) bmp.recycle()
+            }
+            bitmapCache.clear()
+        }
+    }
     var isExporting by remember { mutableStateOf(false) }
     val activeBitmap = bitmapCache[activeStyle]
 
@@ -293,23 +301,32 @@ fun ShareStudioDialog(
                             isExporting = true
                             val exportStyle = activeStyle
                             scope.launch {
-                                val fullBitmap = withContext(Dispatchers.Default) {
-                                    ActivityShareCardGenerator.renderBitmap(
+                                var fullBitmap: Bitmap? = null
+                                val result = try {
+                                    fullBitmap = withContext(Dispatchers.Default) {
+                                        ActivityShareCardGenerator.renderBitmap(
+                                            activity = activity,
+                                            points = points,
+                                            unitSystem = unitSystem,
+                                            style = exportStyle,
+                                            splits = splits,
+                                            previewScale = 1f
+                                        )
+                                    }
+                                    ActivityShareCardGenerator.shareCardImageAsync(
+                                        context = context,
                                         activity = activity,
-                                        points = points,
-                                        unitSystem = unitSystem,
-                                        style = exportStyle,
-                                        splits = splits,
-                                        previewScale = 1f
+                                        bitmap = fullBitmap,
+                                        unitSystem = unitSystem
                                     )
+                                } catch (ce: kotlinx.coroutines.CancellationException) {
+                                    throw ce
+                                } catch (t: Throwable) {
+                                    Result.failure(t)
+                                } finally {
+                                    fullBitmap?.takeIf { !it.isRecycled }?.recycle()
+                                    isExporting = false
                                 }
-                                val result = ActivityShareCardGenerator.shareCardImageAsync(
-                                    context = context,
-                                    activity = activity,
-                                    bitmap = fullBitmap,
-                                    unitSystem = unitSystem
-                                )
-                                isExporting = false
                                 result.onSuccess {
                                     onDismiss()
                                 }.onFailure { err ->
@@ -330,8 +347,11 @@ fun ShareStudioDialog(
                             if (isExporting) return@ShareStudioActionButton
                             isExporting = true
                             scope.launch {
-                                val result = ActivityShareCardGenerator.shareGpxFileAsync(context, activity, points)
-                                isExporting = false
+                                val result = try {
+                                    ActivityShareCardGenerator.shareGpxFileAsync(context, activity, points)
+                                } finally {
+                                    isExporting = false
+                                }
                                 result.onSuccess {
                                     onDismiss()
                                 }.onFailure { err ->
@@ -401,11 +421,12 @@ private fun ShareStudioActionButton(
 
 @Composable
 private fun TransparencyCheckerboard(modifier: Modifier = Modifier) {
+    val path = remember { androidx.compose.ui.graphics.Path() }
     Canvas(modifier = modifier) {
         drawRect(color = Color(0xFF22262E))
         val tile = 26.dp.toPx()
         val light = Color(0xFF343944)
-        val path = androidx.compose.ui.graphics.Path()
+        path.reset()
         val cols = (size.width / tile).toInt() + 1
         val rows = (size.height / tile).toInt() + 1
         for (r in 0 until rows) {

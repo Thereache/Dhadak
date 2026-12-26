@@ -35,11 +35,15 @@ object LocalErrorLogger {
     private var uncaughtHandlerInstalled = false
 
     private val keyedCoordRegex = Regex(
-        pattern = """(?i)\b(lat|latitude|lon|lng|longitude|coord|coords|coordinates|north|south|east|west)\s*([=:])\s*(-?\d+(?:\.\d+)?)"""
+        pattern = """(?i)["']?\b(lat|latitude|lon|lng|longitude|la|lo|coord|coords|coordinates|north|south|east|west)\b["']?\s*([=:])\s*(-?\d+(?:\.\d+)?)"""
     )
 
     private val coordPairRegex = Regex(
-        pattern = """(?<!\w)-?\d{1,3}\.\d{2,}\s*,\s*-?\d{1,3}\.\d{2,}(?!\w)"""
+        pattern = """(?<!\w)-?\d{1,3}\.\d+(?:\s*,\s*|\s+)-?\d{1,3}\.\d+(?!\w)"""
+    )
+
+    private val tilePathRegex = Regex(
+        pattern = """/\d{1,2}/\d{1,7}/\d{1,7}(?=[.?/#\s]|$)"""
     )
 
     fun init(context: Context) {
@@ -98,6 +102,10 @@ object LocalErrorLogger {
             val file = getLogFile(context)
             if (file.exists()) file.delete()
         }
+        runCatching {
+            val shareCopy = File(File(context.applicationContext.cacheDir, SHARE_DIR_NAME), SHARE_FILE_NAME)
+            if (shareCopy.exists()) shareCopy.delete()
+        }
     }
 
     /**
@@ -136,7 +144,8 @@ object LocalErrorLogger {
         val withoutKeyed = keyedCoordRegex.replace(input) { match ->
             "${match.groupValues[1]}${match.groupValues[2]}<redacted>"
         }
-        return coordPairRegex.replace(withoutKeyed, "[coords-redacted]")
+        val withoutPairs = coordPairRegex.replace(withoutKeyed, "[coords-redacted]")
+        return tilePathRegex.replace(withoutPairs, "/<tile>")
     }
 
     internal fun appendToFile(

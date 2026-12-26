@@ -102,38 +102,43 @@ object GeoMath {
     fun kmSplitsSeconds(points: List<SimplePoint>): List<Long> {
         if (points.size < 2) return emptyList()
         val cumulative = ArrayList<Double>(points.size)
+        val cumulativeMovingMs = ArrayList<Long>(points.size)
         var total = 0.0
+        var totalMovingMs = 0L
         cumulative += 0.0
+        cumulativeMovingMs += 0L
         for (i in 1 until points.size) {
             val prev = points[i - 1]
             val curr = points[i]
             if (!curr.isPausedSegment && !prev.isPausedSegment) {
                 total += haversineMeters(prev.latitude, prev.longitude, curr.latitude, curr.longitude)
+                totalMovingMs += (curr.timestampMs - prev.timestampMs).coerceAtLeast(0L)
             }
             cumulative += total
+            cumulativeMovingMs += totalMovingMs
         }
         val fullKilometers = ((total + 0.01) / 1000.0).toInt()
         if (fullKilometers < 1) return emptyList()
         val splits = ArrayList<Long>(fullKilometers)
-        var previousSplitMillis = points.first().timestampMs
+        var previousSplitMovingMs = 0L
         for (km in 1..fullKilometers) {
             val target = km * 1000.0
             var index = 1
             while (index < cumulative.size && cumulative[index] < target - 0.01) index++
             if (index >= cumulative.size) {
                 if (cumulative.last() < target - 0.01) break
-                val crossingMillis = points.last().timestampMs
-                splits += ((crossingMillis - previousSplitMillis) / 1000L).coerceAtLeast(0L)
-                previousSplitMillis = crossingMillis
+                val crossingMovingMs = cumulativeMovingMs.last()
+                splits += ((crossingMovingMs - previousSplitMovingMs) / 1000L).coerceAtLeast(0L)
+                previousSplitMovingMs = crossingMovingMs
                 continue
             }
             val segmentMeters = cumulative[index] - cumulative[index - 1]
             val fraction = if (segmentMeters > 0.0) (target - cumulative[index - 1]) / segmentMeters else 0.0
-            val t0 = points[index - 1].timestampMs
-            val t1 = points[index].timestampMs
-            val crossingMillis = t0 + kotlin.math.round((t1 - t0) * fraction).toLong()
-            splits += ((crossingMillis - previousSplitMillis) / 1000L).coerceAtLeast(0L)
-            previousSplitMillis = crossingMillis
+            val m0 = cumulativeMovingMs[index - 1]
+            val m1 = cumulativeMovingMs[index]
+            val crossingMovingMs = m0 + kotlin.math.round((m1 - m0) * fraction).toLong()
+            splits += ((crossingMovingMs - previousSplitMovingMs) / 1000L).coerceAtLeast(0L)
+            previousSplitMovingMs = crossingMovingMs
         }
         return splits
     }
@@ -207,21 +212,27 @@ object GeoMath {
         minZoom: Int,
         maxZoom: Int
     ): Int {
-        val n = north.coerceIn(-85.0, 85.0)
-        val s = south.coerceIn(-85.0, 85.0)
+        val n = maxOf(north, south).coerceIn(-85.0, 85.0)
+        val s = minOf(north, south).coerceIn(-85.0, 85.0)
         val e = east.coerceIn(-180.0, 180.0)
         val w = west.coerceIn(-180.0, 180.0)
+        val lonRanges = if (e < w) {
+            listOf(w to 180.0, -180.0 to e)
+        } else {
+            listOf(w to e)
+        }
         var total = 0L
         for (z in minZoom.coerceAtLeast(1)..maxZoom.coerceAtMost(19)) {
-            val x1 = lonToTileX(minOf(w, e), z).toLong()
-            val x2 = lonToTileX(maxOf(w, e), z).toLong()
-            val y1 = latToTileY(maxOf(n, s), z).toLong()
-            val y2 = latToTileY(minOf(n, s), z).toLong()
-            val width = (x2 - x1 + 1L).coerceAtLeast(1L)
+            val y1 = latToTileY(n, z).toLong()
+            val y2 = latToTileY(s, z).toLong()
             val height = (y2 - y1 + 1L).coerceAtLeast(1L)
-            val count = width * height
-            total += count
-            if (total > 50_000L) return 50_001
+            for ((rangeWest, rangeEast) in lonRanges) {
+                val x1 = lonToTileX(rangeWest, z).toLong()
+                val x2 = lonToTileX(rangeEast, z).toLong()
+                val width = (x2 - x1 + 1L).coerceAtLeast(1L)
+                total += width * height
+                if (total > 50_000L) return 50_001
+            }
         }
         return total.toInt()
     }

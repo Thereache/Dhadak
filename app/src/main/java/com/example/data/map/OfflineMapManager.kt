@@ -185,11 +185,32 @@ class OfflineMapManager(private val context: Context) {
                 val offlineManager = OfflineManager.getInstance(context)
                 offlineManager.listOfflineRegions(object : OfflineManager.ListOfflineRegionsCallback {
                     override fun onList(offlineRegions: Array<OfflineRegion>?) {
-                        val targets = offlineRegions.orEmpty().filter { r ->
-                            val metaName = runCatching {
-                                JSONObject(String(r.metadata, Charsets.UTF_8)).optString("name")
-                            }.getOrNull()
-                            metaName == region.name
+                        val allRegions = offlineRegions.orEmpty()
+                        val exactMatches = allRegions.filter { r ->
+                            val meta = runCatching { JSONObject(String(r.metadata, Charsets.UTF_8)) }.getOrNull()
+                                ?: return@filter false
+                            if (meta.optString("name") != region.name) return@filter false
+                            if (!meta.has("north") || !meta.has("south") || !meta.has("east") || !meta.has("west")) {
+                                return@filter false
+                            }
+                            kotlin.math.abs(meta.optDouble("north") - region.north) < 1e-4 &&
+                                kotlin.math.abs(meta.optDouble("south") - region.south) < 1e-4 &&
+                                kotlin.math.abs(meta.optDouble("east") - region.east) < 1e-4 &&
+                                kotlin.math.abs(meta.optDouble("west") - region.west) < 1e-4 &&
+                                meta.optInt("minZoom", region.minZoom) == region.minZoom &&
+                                meta.optInt("maxZoom", region.maxZoom) == region.maxZoom
+                        }
+                        val targets = if (exactMatches.isNotEmpty()) {
+                            exactMatches.take(1)
+                        } else {
+                            // Legacy regions without bounds metadata: match name only once so
+                            // deleting one duplicate-named entry doesn't wipe the others.
+                            allRegions.filter { r ->
+                                val metaName = runCatching {
+                                    JSONObject(String(r.metadata, Charsets.UTF_8)).optString("name")
+                                }.getOrNull()
+                                metaName == region.name
+                            }.take(1)
                         }
                         if (targets.isEmpty()) {
                             if (cont.isActive) cont.resume(Unit)
@@ -282,6 +303,11 @@ class OfflineMapManager(private val context: Context) {
             return@withContext Result.failure(err)
         }
 
+        if (activeRegion != null || _downloadProgress.value.isDownloading) {
+            val msg = "Another offline map download is already in progress."
+            return@withContext Result.failure(IllegalStateException(msg))
+        }
+
         val styleUri = mapStyle.resolveOfflineStyleUri(isDark)
         val bounds = LatLngBounds.Builder()
             .include(LatLng(safeNorth, safeEast))
@@ -299,6 +325,12 @@ class OfflineMapManager(private val context: Context) {
         )
         val metadata = JSONObject().apply {
             put("name", name)
+            put("north", safeNorth)
+            put("south", south)
+            put("east", safeEast)
+            put("west", west)
+            put("minZoom", safeMin)
+            put("maxZoom", safeMax)
             put("createdAt", System.currentTimeMillis())
         }.toString().toByteArray(Charsets.UTF_8)
 

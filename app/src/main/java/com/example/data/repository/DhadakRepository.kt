@@ -293,7 +293,15 @@ class DhadakRepository(
         val startIdx = (startFraction * (raw.size - 1)).toInt().coerceIn(0, raw.size - 2)
         val endIdx = (endFraction * (raw.size - 1)).toInt().coerceIn(startIdx + 1, raw.size - 1)
         val slice = raw.subList(startIdx, endIdx + 1).map {
-            SimplePoint(it.latitude, it.longitude, it.elevation, it.timestampMs, it.accuracy, it.speedMps)
+            SimplePoint(
+                latitude = it.latitude,
+                longitude = it.longitude,
+                elevation = it.elevation,
+                timestampMs = it.timestampMs,
+                accuracy = it.accuracy,
+                speedMps = it.speedMps,
+                isPausedSegment = it.isPausedSegment
+            )
         }
         val dist = GeoMath.totalDistanceMeters(slice)
         if (dist < 100.0) return@withContext null
@@ -402,7 +410,11 @@ class DhadakRepository(
 
             payload.gear.forEach { gearDao.insert(it) }
             payload.activities.forEach { activityDao.insert(it) }
-            if (payload.trackPoints.isNotEmpty()) activityDao.insertTrackPoints(payload.trackPoints)
+            if (payload.trackPoints.isNotEmpty()) {
+                payload.trackPoints.chunked(1000).forEach { chunk ->
+                    activityDao.insertTrackPoints(chunk)
+                }
+            }
             if (payload.splits.isNotEmpty()) activityDao.insertSplits(payload.splits)
             payload.routes.forEach { routeDao.insert(it) }
             payload.segments.forEach { segmentDao.insertSegment(it) }

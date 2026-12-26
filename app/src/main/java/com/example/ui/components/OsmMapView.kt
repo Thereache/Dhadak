@@ -237,6 +237,7 @@ fun OsmMapView(
     var showLoadError by remember(mapView, activeStyleUri) { mutableStateOf(false) }
     var centeredOnce by remember(mapView) { mutableStateOf(false) }
     var lastFittedKey by remember(mapView) { mutableStateOf<RouteFitKey?>(null) }
+    val styleLoadGeneration = remember(mapView) { java.util.concurrent.atomic.AtomicInteger(0) }
 
     var nowSource by remember(mapView, activeStyleUri) { mutableStateOf<GeoJsonSource?>(null) }
     var routeSource by remember(mapView, activeStyleUri) { mutableStateOf<GeoJsonSource?>(null) }
@@ -263,13 +264,9 @@ fun OsmMapView(
         }
     }
 
-    // Simplify small tracks immediately and offload large recorded tracks so screen opens stay lag-free.
+    // Simplify/convert route geometry off-thread for large tracks and avoid eager main-thread work per recomposition.
     val routeGeometry by produceState(
-        initialValue = if (primaryPolyline.size <= 150) {
-            buildRouteGeometry(primaryPolyline)
-        } else {
-            FeatureCollection.fromFeatures(emptyList()) to FeatureCollection.fromFeatures(emptyList())
-        },
+        initialValue = FeatureCollection.fromFeatures(emptyList()) to FeatureCollection.fromFeatures(emptyList()),
         key1 = primaryPolyline
     ) {
         value = if (primaryPolyline.size <= 150) {
@@ -310,19 +307,32 @@ fun OsmMapView(
         isMapAlive(view) && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
 
     fun updateAccuracyRadius(map: MapLibreMap, pt: SimplePoint?) {
-        if (!isMapAlive() || pt == null || pt.accuracy <= 0f) return
+        if (!isMapAlive() || pt == null || !pt.accuracy.isFinite() || pt.accuracy <= 0f) return
         val mpp = map.projection.getMetersPerPixelAtLatitude(pt.latitude).coerceAtLeast(0.1)
-        val radiusPx = (pt.accuracy / mpp).toFloat().coerceIn(14f, 92f)
+        val rawRadiusPx = (pt.accuracy / mpp).toFloat()
+        if (!rawRadiusPx.isFinite()) return
+        val radiusPx = rawRadiusPx.coerceIn(14f, 92f)
         map.style?.getLayerAs<CircleLayer>(NOW_ACCURACY_LAYER)
             ?.setProperties(PropertyFactory.circleRadius(radiusPx))
     }
 
+    LaunchedEffect(libreMap, interactive, isMapDestroyed) {
+        if (!isMapAlive()) return@LaunchedEffect
+        libreMap?.uiSettings?.apply {
+            isScrollGesturesEnabled = interactive
+            isZoomGesturesEnabled = interactive
+            isRotateGesturesEnabled = interactive
+            isTiltGesturesEnabled = false
+        }
+    }
+
     LaunchedEffect(mapView, activeStyleUri, isMapDestroyed) {
         if (!isMapAlive()) return@LaunchedEffect
+        val generation = styleLoadGeneration.incrementAndGet()
         showLoadError = false
         styleLoaded = false
         mapView.getMapAsync { map ->
-            if (!isMapAlive()) return@getMapAsync
+            if (!isMapAlive() || styleLoadGeneration.get() != generation) return@getMapAsync
             libreMap = map
             map.uiSettings.apply {
                 isAttributionEnabled = false
@@ -380,7 +390,7 @@ fun OsmMapView(
             }
 
             map.setStyle(activeStyleUri) { style ->
-                if (!isMapAlive()) return@setStyle
+                if (!isMapAlive() || styleLoadGeneration.get() != generation) return@setStyle
                 val fSrc = GeoJsonSource(FOLLOW_SOURCE, followGeometry)
                 style.addSource(fSrc)
                 followSource = fSrc
@@ -455,7 +465,11 @@ fun OsmMapView(
                     )
                 )
                 val coneBitmap = createHeadingConeBitmap(primaryColorArgb)
-                style.addImage(NOW_CONE_IMAGE, coneBitmap)
+                try {
+                    style.addImage(NOW_CONE_IMAGE, coneBitmap)
+                } finally {
+                    if (!coneBitmap.isRecycled) coneBitmap.recycle()
+                }
                 val initialHeading = currentHeadingDegrees
                 style.addLayer(
                     SymbolLayer(NOW_CONE_LAYER, NOW_SOURCE).withProperties(
@@ -545,11 +559,14 @@ fun OsmMapView(
         }
         val key = dataToFit.fitKey() ?: return@LaunchedEffect
         if (key != lastFittedKey) {
-            lastFittedKey = key
             val builder = LatLngBounds.Builder()
             dataToFit.forEach { builder.include(LatLng(it.latitude, it.longitude)) }
-            runCatching {
+            val fitted = runCatching {
                 map.moveCamera(CameraUpdateFactory.newLatLngBounds(builder.build(), 64))
+                true
+            }.getOrDefault(false)
+            if (fitted) {
+                lastFittedKey = key
             }
         }
     }
@@ -593,7 +610,7 @@ fun OsmMapView(
             )
         )
         updateAccuracyRadius(map, pt)
-        val keepBearing = compassBearingDegrees ?: map.cameraPosition.bearing
+        val keepBearing = compassBearingDegrees?.takeIf { it.isFinite() } ?: map.cameraPosition.bearing
         map.animateCamera(
             CameraUpdateFactory.newCameraPosition(
                 CameraPosition.Builder()
@@ -865,8 +882,26 @@ fun OsmMapView(
                 else -> Unit
             }
         }
+        val memoryCallbacks = object : android.content.ComponentCallbacks2 {
+            override fun onConfigurationChanged(newConfig: android.content.res.Configuration) = Unit
+            @Deprecated("Deprecated in Android API 34")
+            override fun onLowMemory() {
+                if (!destroyed && !mapView.isDestroyed) {
+                    runCatching { mapView.onLowMemory() }
+                }
+            }
+            override fun onTrimMemory(level: Int) {
+                if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND && !destroyed && !mapView.isDestroyed) {
+                    runCatching { mapView.onLowMemory() }
+                }
+            }
+        }
+        val appContext = context.applicationContext
+        runCatching { appContext.registerComponentCallbacks(memoryCallbacks) }
+
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
+            runCatching { appContext.unregisterComponentCallbacks(memoryCallbacks) }
             lifecycleOwner.lifecycle.removeObserver(observer)
             syncDestroy()
         }

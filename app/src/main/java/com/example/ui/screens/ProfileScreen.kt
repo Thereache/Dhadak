@@ -43,6 +43,7 @@ import androidx.compose.material.icons.outlined.Hiking
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -61,10 +62,12 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.heightIn
@@ -106,24 +109,66 @@ fun ProfileScreen(
     var showGearDialog by remember { mutableStateOf(false) }
     var editingGear by remember { mutableStateOf<GearItemEntity?>(null) }
     var showNameDialog by remember { mutableStateOf(false) }
-    var errorLogSizeBytes by remember { mutableStateOf(LocalErrorLogger.getLogSizeBytes(context)) }
+    var errorLogSizeBytes by remember { mutableStateOf(0L) }
+    var pendingRestoreUri by remember { mutableStateOf<android.net.Uri?>(null) }
+    var pendingBackupSchedule by remember { mutableStateOf<BackupSchedule?>(null) }
+    val appContext = context.applicationContext
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+
+    LaunchedEffect(Unit) {
+        errorLogSizeBytes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            LocalErrorLogger.getLogSizeBytes(appContext)
+        }
+    }
 
     val exportBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
-        if (uri != null) viewModel.exportBackup(context, uri)
+        if (uri != null) viewModel.exportBackup(appContext, uri)
     }
 
     val restoreBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri != null) viewModel.restoreBackup(context, uri)
+        if (uri != null) pendingRestoreUri = uri
     }
 
     val backupFolderLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
-        if (uri != null) viewModel.setBackupFolder(context, uri)
+        if (uri != null) {
+            viewModel.setBackupFolder(appContext, uri)
+            pendingBackupSchedule?.let { sched ->
+                viewModel.setBackupSchedule(appContext, sched)
+            }
+        }
+        pendingBackupSchedule = null
+    }
+
+    pendingRestoreUri?.let { uriToRestore ->
+        AlertDialog(
+            onDismissRequest = { pendingRestoreUri = null },
+            title = { Text("Restore backup?") },
+            text = {
+                Text("This will replace all current workouts, routes, segments, personal records, and gear with the contents of the selected backup file.")
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    onClick = {
+                        pendingRestoreUri = null
+                        viewModel.restoreBackup(appContext, uriToRestore)
+                    }
+                ) {
+                    Text("Restore")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRestoreUri = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 
     LazyColumn(
@@ -597,9 +642,10 @@ fun ProfileScreen(
                                 selected = prefs.backupSchedule == schedule,
                                 onClick = {
                                     if (schedule != BackupSchedule.OFF && prefs.backupFolderUri.isNullOrBlank()) {
+                                        pendingBackupSchedule = schedule
                                         backupFolderLauncher.launch(null)
                                     } else {
-                                        viewModel.setBackupSchedule(context, schedule)
+                                        viewModel.setBackupSchedule(appContext, schedule)
                                     }
                                 },
                                 label = { Text(schedule.label) },
@@ -610,7 +656,7 @@ fun ProfileScreen(
 
                     if (!prefs.backupFolderUri.isNullOrBlank()) {
                         OutlinedButton(
-                            onClick = { viewModel.runScheduledBackupNow(context) },
+                            onClick = { viewModel.runScheduledBackupNow(appContext) },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
@@ -818,12 +864,16 @@ fun ProfileScreen(
                         ) {
                             OutlinedButton(
                                 onClick = {
-                                    val shareIntent = runCatching { LocalErrorLogger.createShareIntent(context) }.getOrNull()
-                                    if (shareIntent != null) {
-                                        runCatching { context.startActivity(shareIntent) }
-                                            .onFailure { viewModel.emitMessage(logShareErrMsg) }
-                                    } else {
-                                        viewModel.emitMessage(logShareErrMsg)
+                                    scope.launch {
+                                        val shareIntent = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                            runCatching { LocalErrorLogger.createShareIntent(appContext) }.getOrNull()
+                                        }
+                                        if (shareIntent != null) {
+                                            runCatching { context.startActivity(shareIntent) }
+                                                .onFailure { viewModel.emitMessage(logShareErrMsg) }
+                                        } else {
+                                            viewModel.emitMessage(logShareErrMsg)
+                                        }
                                     }
                                 },
                                 enabled = errorLogSizeBytes > 0L,
@@ -839,9 +889,14 @@ fun ProfileScreen(
                             }
                             OutlinedButton(
                                 onClick = {
-                                    LocalErrorLogger.clear(context)
-                                    errorLogSizeBytes = LocalErrorLogger.getLogSizeBytes(context)
-                                    viewModel.emitMessage(logClearedMsg)
+                                    scope.launch {
+                                        val updatedSize = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                            LocalErrorLogger.clear(appContext)
+                                            LocalErrorLogger.getLogSizeBytes(appContext)
+                                        }
+                                        errorLogSizeBytes = updatedSize
+                                        viewModel.emitMessage(logClearedMsg)
+                                    }
                                 },
                                 enabled = errorLogSizeBytes > 0L,
                                 modifier = Modifier
@@ -914,10 +969,18 @@ fun ProfileScreen(
         var name by remember { mutableStateOf(g?.name ?: "") }
         var brand by remember { mutableStateOf(g?.brandModel ?: "") }
         var category by remember { mutableStateOf(if (g != null) GearCategory.fromCode(g.categoryCode) else GearCategory.SHOES) }
-        var initKm by remember { mutableStateOf(((g?.initialDistanceMeters ?: 0.0) / 1000.0).toInt().toString()) }
-        var maxKm by remember { mutableStateOf(((g?.maxDistanceMeters ?: category.defaultMaxKm * 1000.0) / 1000.0).toInt().toString()) }
+        var initKm by remember {
+            val v = (g?.initialDistanceMeters ?: 0.0) / 1000.0
+            mutableStateOf(if (v % 1.0 == 0.0) v.toInt().toString() else "%.1f".format(java.util.Locale.US, v))
+        }
+        var maxKm by remember {
+            val v = (g?.maxDistanceMeters ?: category.defaultMaxKm * 1000.0) / 1000.0
+            mutableStateOf(if (v % 1.0 == 0.0) v.toInt().toString() else "%.1f".format(java.util.Locale.US, v))
+        }
         var isDefault by remember { mutableStateOf(g?.isDefaultForSport ?: true) }
         var isRetired by remember { mutableStateOf(g?.isRetired ?: false) }
+        val parsedInitKm = if (initKm.isBlank()) 0.0 else initKm.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 }
+        val parsedMaxKm = maxKm.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 1.0 }
 
         AlertDialog(
             onDismissRequest = { showGearDialog = false },
@@ -939,8 +1002,26 @@ fun ProfileScreen(
                     OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Nickname (e.g. Pegasus 41)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = brand, onValueChange = { brand = it }, label = { Text("Brand / Model") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(value = initKm, onValueChange = { initKm = it.filter { c -> c.isDigit() } }, label = { Text("Start km") }, singleLine = true, modifier = Modifier.weight(1f))
-                        OutlinedTextField(value = maxKm, onValueChange = { maxKm = it.filter { c -> c.isDigit() } }, label = { Text("Max km") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(
+                            value = initKm,
+                            onValueChange = { raw ->
+                                val filtered = raw.filter { c -> c.isDigit() || c == '.' }
+                                if (filtered.count { it == '.' } <= 1 && filtered.length <= 7) initKm = filtered
+                            },
+                            label = { Text("Start km") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = maxKm,
+                            onValueChange = { raw ->
+                                val filtered = raw.filter { c -> c.isDigit() || c == '.' }
+                                if (filtered.count { it == '.' } <= 1 && filtered.length <= 7) maxKm = filtered
+                            },
+                            label = { Text("Max km") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = isDefault, onCheckedChange = { isDefault = it })
@@ -956,15 +1037,15 @@ fun ProfileScreen(
             },
             confirmButton = {
                 Button(
-                    enabled = name.isNotBlank(),
+                    enabled = name.isNotBlank() && parsedInitKm != null && parsedMaxKm != null,
                     onClick = {
                         viewModel.saveGear(
                             id = g?.id ?: 0L,
                             name = name,
                             brandModel = brand,
                             category = category,
-                            initialDistanceMeters = (initKm.toDoubleOrNull() ?: 0.0) * 1000.0,
-                            maxDistanceMeters = (maxKm.toDoubleOrNull() ?: category.defaultMaxKm) * 1000.0,
+                            initialDistanceMeters = (parsedInitKm ?: 0.0) * 1000.0,
+                            maxDistanceMeters = (parsedMaxKm ?: category.defaultMaxKm) * 1000.0,
                             isDefault = isDefault,
                             isRetired = isRetired,
                             notes = ""

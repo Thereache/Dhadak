@@ -17,7 +17,8 @@ Every workout, GPS track, split, route, local segment, personal record, gear ite
 - **Accurate GPS with stationary drift lock:** Uses a single primary provider (`GPS_PROVIDER` when enabled, with Android 12+ `FUSED_PROVIDER` or `NETWORK_PROVIDER` fallback) to avoid ping-pong jumps. Doppler speed confidence filtering and an accuracy-scaled deadband hold your position steady and keep speed at zero while standing still.
 - **Adaptive accuracy gate:** Filters coarse fixes above your chosen threshold (default `25 m`, relaxing to `65 m` after `15 s` without a fix indoors or in urban canyons) with sport-aware teleport rejection.
 - **Smart auto-pause & auto-resume:** Automatically drops amber break markers after `20 s` stopped and resumes on sustained movement away from the pause anchor.
-- **Offline audio & wearable alerts:** Spoken split cues via Android Text-to-Speech and mirrored split/turn notifications for connected watches and smart bands.
+- **Crash recovery & lock-screen view:** Persists active sessions and track points in Room (`active_sessions` / `active_track_points`) for recovery after unexpected stops, with an optional read-only lock-screen workout display.
+- **Offline audio, off-route & wearable alerts:** Spoken split cues via Android Text-to-Speech, accuracy-scaled off-route vibration/voice/band alerts while following a route, and mirrored notifications for connected watches and smart bands.
 
 ### Interactive Maps & Offline Regions
 - **MapLibre Native Android (`13.8.0`):** Hardware-accelerated OpenGL vector map rendering powered by OpenFreeMap tiles.
@@ -33,7 +34,7 @@ Every workout, GPS track, split, route, local segment, personal record, gear ite
 ### Progress, Segments, Gear & Backup
 - **Progress dashboard:** **This week** 3-column summary, interactive 12-week area/line chart (Distance, Time, Climb), **Streak** counter with flame and 28-day consistency dots, 7-day proportional **Training Log** bubbles, **Best Efforts** preview, weekly goal progress ring, and sport breakdown.
 - **Personal records & local segments:** Automatic offline tracking for `400 m`, `1 km`, `5 km`, `10 km`, `Half Marathon`, longest run/ride, and biggest climb, plus sliceable local route segments.
-- **Gear tracker & grouped settings:** Track shoe and bike mileage with wear warnings, adjust theme, units (`km`/`mi`), default map style, auto-pause, voice cues, smart-band alerts, GPS accuracy filter, offline map cache, and local JSON backup/restore via Android's Storage Access Framework.
+- **Gear tracker, scheduled backups & error log:** Track shoe and bike mileage with wear warnings; adjust theme, units (`km`/`mi`), default map style, auto-pause, voice cues, off-route alerts, lock-screen view, smart-band alerts, GPS accuracy filter, offline map cache, manual or scheduled (`WorkManager`) local JSON backup/restore via Android's Storage Access Framework (keeping the last 5 backups), and a size-capped, coordinate-redacted local error log shared only on request.
 
 ---
 
@@ -46,25 +47,29 @@ app/src/main/
 ├── java/com/example/
 │   ├── AppContainer.kt            # Manual constructor DI container
 │   ├── DhadakApplication.kt       # App init and MapLibre setup
-│   ├── MainActivity.kt            # Edge-to-edge host activity
+│   ├── MainActivity.kt            # Edge-to-edge host activity & lock-screen dialog
 │   ├── data/
-│   │   ├── db/                    # Room entities, DAOs, DhadakDatabase
+│   │   ├── backup/                # SAF backup writer & WorkManager scheduler
+│   │   ├── db/                    # Room entities, DAOs, DhadakDatabase (v2)
 │   │   ├── gpx/                   # XXE-safe GPX 1.1 parser/exporter & JSON backup
+│   │   ├── logging/               # Size-capped, coordinate-redacted LocalErrorLogger
 │   │   ├── map/                   # MapStyle definitions & offline region manager
 │   │   ├── prefs/                 # DataStore preferences repository
 │   │   └── repository/            # Transactional repository (PRs, segments, gear)
 │   ├── domain/
 │   │   ├── model/                 # SportType, GearCategory, LiveTrackingState
-│   │   └── util/                  # BreakDetection, GeoMath, WorkoutAnalyzer, Formatters
+│   │   └── util/                  # BreakDetection, OffRouteDetector, GeoMath,
+│   │                              # WorkoutAnalyzer, Formatters
 │   ├── service/
-│   │   ├── TrackingService.kt     # Foreground GPS service & drift filtering
+│   │   ├── TrackingService.kt     # Foreground GPS service, recovery & drift filtering
 │   │   ├── TrackingNotificationHelper.kt
 │   │   └── VoiceCueEngine.kt      # Offline Android TextToSpeech cues
 │   └── ui/
-│       ├── components/            # OsmMapView, MapOverlayControls, ShareStudioDialog,
-│       │                          # ActivityShareCard, Charts, CommonUi
+│       ├── components/            # OsmMapView, CompassOverlay, MapOverlayControls,
+│       │                          # ShareStudioDialog, ActivityShareCard, Charts, CommonUi
 │       ├── navigation/            # Adaptive NavigationBar / NavigationRail
-│       ├── screens/               # Home, Maps, Record, ActivityDetail, Progress, Profile
+│       ├── screens/               # Home, Maps, Record, LockScreenWorkoutView,
+│       │                          # ActivityDetail, Progress, Profile
 │       ├── theme/                 # Material 3 colors, bundled typography, shapes
 │       └── viewmodel/             # MainViewModel (StateFlow / MVVM)
 └── res/
@@ -81,8 +86,8 @@ app/src/main/
 | --- | --- |
 | **No cloud backup** | `android:allowBackup="false"` with empty `backup_rules.xml` and `data_extraction_rules.xml` |
 | **HTTPS only** | `network_security_config.xml` sets `cleartextTrafficPermitted="false"` |
-| **Least-privilege permissions** | Foreground location (`ACCESS_FINE_LOCATION` / `ACCESS_COARSE_LOCATION`), `FOREGROUND_SERVICE_LOCATION`, `POST_NOTIFICATIONS`, `WAKE_LOCK`, `INTERNET`, `ACCESS_NETWORK_STATE` |
-| **Zero storage permissions** | GPX import/export and JSON backups use Android SAF pickers; shared cards and GPX files use `cacheDir/shares/` with `FileProvider` |
+| **Least-privilege permissions** | Foreground location (`ACCESS_FINE_LOCATION` / `ACCESS_COARSE_LOCATION`), `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_LOCATION`, `POST_NOTIFICATIONS`, `WAKE_LOCK`, `VIBRATE`, `INTERNET`, `ACCESS_NETWORK_STATE` |
+| **Zero storage permissions** | GPX import/export and JSON backups (manual or scheduled) use Android SAF pickers; shared cards, GPX files, and redacted error logs use `cacheDir/shares/` with `FileProvider` |
 
 ---
 

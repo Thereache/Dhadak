@@ -91,7 +91,9 @@ fun RoutePreviewCanvas(
                 val minLon = points.minOf { it.second }
                 val maxLon = points.maxOf { it.second }
                 val latSpan = (maxLat - minLat).coerceAtLeast(0.0005)
-                val lonSpan = (maxLon - minLon).coerceAtLeast(0.0005)
+                val midLatRad = Math.toRadians((minLat + maxLat) / 2.0)
+                val cosLat = kotlin.math.cos(midLatRad).coerceAtLeast(0.1)
+                val lonSpan = ((maxLon - minLon) * cosLat).coerceAtLeast(0.0005)
                 val pad = 18.dp.toPx()
                 val availW = (size.width - pad * 2f).coerceAtLeast(10f)
                 val availH = (size.height - pad * 2f).coerceAtLeast(10f)
@@ -100,7 +102,7 @@ fun RoutePreviewCanvas(
                 val offsetY = (size.height - latSpan.toFloat() * scale) / 2f
 
                 fun toOffset(lat: Double, lon: Double): Offset = Offset(
-                    x = offsetX + ((lon - minLon) * scale).toFloat(),
+                    x = offsetX + ((lon - minLon) * cosLat * scale).toFloat(),
                     y = offsetY + ((maxLat - lat) * scale).toFloat()
                 )
 
@@ -316,6 +318,12 @@ fun ActivityHeatmap(
                         }
                     }
                 }
+                val missing = 7 - week.size
+                if (missing > 0) {
+                    repeat(missing) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
             }
         }
     }
@@ -365,6 +373,7 @@ fun ScrubProfileChart(
             )
         }
         Spacer(Modifier.height(8.dp))
+        val latestOnPointSelected by androidx.compose.runtime.rememberUpdatedState(onPointSelected)
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
@@ -373,7 +382,7 @@ fun ScrubProfileChart(
                     detectTapGestures { offset ->
                         val idx = ((offset.x / size.width) * points.lastIndex).roundToInt().coerceIn(0, points.lastIndex)
                         scrubIndex = idx
-                        onPointSelected(points[idx])
+                        latestOnPointSelected(points[idx])
                     }
                 }
                 .pointerInput(points) {
@@ -382,7 +391,7 @@ fun ScrubProfileChart(
                         onHorizontalDrag = { change, _ ->
                             val idx = ((change.position.x / size.width) * points.lastIndex).roundToInt().coerceIn(0, points.lastIndex)
                             scrubIndex = idx
-                            onPointSelected(points[idx])
+                            latestOnPointSelected(points[idx])
                         }
                     )
                 }

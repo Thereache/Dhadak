@@ -224,6 +224,7 @@ private fun MapControlCircle(
         shadowElevation = 4.dp,
         modifier = Modifier
             .size(48.dp)
+            .semantics { this.contentDescription = contentDescription }
             .testTag(testTag)
     ) {
         Box(
@@ -405,6 +406,7 @@ fun RouteThumbnail(
     strokeColor: Color,
     modifier: Modifier = Modifier
 ) {
+    val path = androidx.compose.runtime.remember { Path() }
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -432,17 +434,19 @@ fun RouteThumbnail(
                 if (pt.longitude > maxLon) maxLon = pt.longitude
             }
             val latSpan = (maxLat - minLat).coerceAtLeast(1e-5)
-            val lonSpan = (maxLon - minLon).coerceAtLeast(1e-5)
+            val midLatRad = Math.toRadians((minLat + maxLat) / 2.0)
+            val cosLat = kotlin.math.cos(midLatRad).coerceAtLeast(0.1)
+            val lonSpan = ((maxLon - minLon) * cosLat).coerceAtLeast(1e-5)
             val scale = minOf(size.width / lonSpan.toFloat(), size.height / latSpan.toFloat())
             val offsetX = (size.width - lonSpan.toFloat() * scale) / 2f
             val offsetY = (size.height - latSpan.toFloat() * scale) / 2f
 
-            val path = Path()
+            path.reset()
             val step = (points.size / 64).coerceAtLeast(1)
             var moved = false
             for (i in points.indices step step) {
                 val pt = points[i]
-                val x = offsetX + (pt.longitude - minLon).toFloat() * scale
+                val x = offsetX + ((pt.longitude - minLon) * cosLat).toFloat() * scale
                 val y = offsetY + (maxLat - pt.latitude).toFloat() * scale
                 if (!moved) {
                     path.moveTo(x, y)
@@ -453,7 +457,7 @@ fun RouteThumbnail(
             }
             val last = points.last()
             path.lineTo(
-                offsetX + (last.longitude - minLon).toFloat() * scale,
+                offsetX + ((last.longitude - minLon) * cosLat).toFloat() * scale,
                 offsetY + (maxLat - last.latitude).toFloat() * scale
             )
             drawPath(
@@ -466,7 +470,7 @@ fun RouteThumbnail(
                 color = strokeColor,
                 radius = 6f,
                 center = Offset(
-                    offsetX + (first.longitude - minLon).toFloat() * scale,
+                    offsetX + ((first.longitude - minLon) * cosLat).toFloat() * scale,
                     offsetY + (maxLat - first.latitude).toFloat() * scale
                 )
             )

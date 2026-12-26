@@ -203,4 +203,43 @@ class DhadakDomainTest {
         )
         assertEquals(3, consecutiveSnapshot.currentStreakDays)
     }
+
+    @Test
+    fun estimateOsmTiles_handlesAntimeridianCrossing() {
+        val count = GeoMath.estimateOsmTiles(
+            north = 1.0,
+            south = -1.0,
+            east = -179.0,
+            west = 179.0,
+            minZoom = 8,
+            maxZoom = 8
+        )
+        assertTrue("Expected compact antimeridian tile count, got $count", count in 1..50)
+    }
+
+    @Test
+    fun kmSplitsSeconds_excludesPausedIntervalDuration() {
+        val pts = mutableListOf<SimplePoint>()
+        // First 600 m: 6 steps x 100 m @ 30 s
+        for (i in 0..6) {
+            pts += SimplePoint(20.0 + i * 0.0009, 70.0, timestampMs = i * 30_000L)
+        }
+        // 10-minute pause marker
+        pts += SimplePoint(20.0 + 6 * 0.0009, 70.0, timestampMs = 6 * 30_000L + 600_000L, isPausedSegment = true)
+        // Remaining 600 m after pause @ 30 s per 100 m
+        for (i in 0..6) {
+            pts += SimplePoint(20.0 + (6 + i) * 0.0009, 70.0, timestampMs = 6 * 30_000L + 600_000L + (i + 1) * 30_000L)
+        }
+        val splits = GeoMath.kmSplitsSeconds(pts)
+        assertEquals(1, splits.size)
+        assertTrue("Expected ~300s excluding pause, got ${splits[0]}", splits[0] in 270L..340L)
+    }
+
+    @Test
+    fun formatters_guardNaNAndSanitizeFilenames() {
+        assertEquals("--:-- /km", com.example.domain.util.Formatters.formatPace(Double.NaN, com.example.data.prefs.UnitSystem.METRIC))
+        assertEquals("0.0 km/h", com.example.domain.util.Formatters.formatSpeed(Double.NaN, com.example.data.prefs.UnitSystem.METRIC))
+        assertEquals("Morning_Run_1", com.example.domain.util.Formatters.sanitizeFileName("../Morning Run/1.."))
+        assertEquals("route", com.example.domain.util.Formatters.sanitizeFileName("///..", "route"))
+    }
 }

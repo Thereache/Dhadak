@@ -48,7 +48,7 @@ object Formatters {
     }
 
     fun formatPace(speedMps: Double, units: UnitSystem): String {
-        if (speedMps < 0.25) return "--:-- /${units.distanceUnit}"
+        if (!speedMps.isFinite() || speedMps < 0.25) return "--:-- /${units.distanceUnit}"
         val metersPerUnit = if (units == UnitSystem.METRIC) METERS_PER_KM else METERS_PER_MILE
         val secPerUnit = (metersPerUnit / speedMps).roundToInt().coerceAtMost(5999)
         val mins = secPerUnit / 60
@@ -57,19 +57,21 @@ object Formatters {
     }
 
     fun formatPaceCompact(speedMps: Double, units: UnitSystem): String {
-        if (speedMps < 0.25) return "--:--"
+        if (!speedMps.isFinite() || speedMps < 0.25) return "--:--"
         val metersPerUnit = if (units == UnitSystem.METRIC) METERS_PER_KM else METERS_PER_MILE
         val secPerUnit = (metersPerUnit / speedMps).roundToInt().coerceAtMost(5999)
         return "%d:%02d".format(Locale.US, secPerUnit / 60, secPerUnit % 60)
     }
 
     fun formatSpeed(speedMps: Double, units: UnitSystem): String {
-        val valSpeed = if (units == UnitSystem.METRIC) speedMps * 3.6 else speedMps * 2.23694
+        val safeSpeed = if (speedMps.isFinite() && speedMps > 0.0) speedMps else 0.0
+        val valSpeed = if (units == UnitSystem.METRIC) safeSpeed * 3.6 else safeSpeed * 2.23694
         return "%.1f %s".format(Locale.US, valSpeed, units.speedUnit)
     }
 
     fun formatSpeedCompact(speedMps: Double, units: UnitSystem): String {
-        val valSpeed = if (units == UnitSystem.METRIC) speedMps * 3.6 else speedMps * 2.23694
+        val safeSpeed = if (speedMps.isFinite() && speedMps > 0.0) speedMps else 0.0
+        val valSpeed = if (units == UnitSystem.METRIC) safeSpeed * 3.6 else safeSpeed * 2.23694
         return "%.1f".format(Locale.US, valSpeed)
     }
 
@@ -107,5 +109,13 @@ object Formatters {
             else -> "Night"
         }
         return "$partOfDay ${sport.label}"
+    }
+
+    fun sanitizeFileName(raw: String, fallback: String = "dhadak_export"): String {
+        val cleaned = raw.trim()
+            .replace(Regex("""[^\p{L}\p{N}._-]+"""), "_")
+            .trim('_', '.', '-')
+            .take(64)
+        return cleaned.ifBlank { fallback }
     }
 }

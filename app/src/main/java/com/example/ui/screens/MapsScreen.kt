@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -43,6 +44,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -59,6 +61,7 @@ import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -134,6 +137,8 @@ import kotlin.math.abs
 fun MapsScreen(
     viewModel: MainViewModel,
     initialTab: Int = 0,
+    initialTabNonce: Int = 0,
+    onInitialTabConsumed: () -> Unit = {},
     onFollowRoute: (SavedRouteEntity) -> Unit
 ) {
     val context = LocalContext.current
@@ -147,7 +152,7 @@ fun MapsScreen(
     val downloadProgress by viewModel.tileDownloadProgress.collectAsStateWithLifecycle()
     val cacheSizeBytes by viewModel.cacheSizeBytes.collectAsStateWithLifecycle()
 
-    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab) }
+    var selectedTab by remember { mutableIntStateOf(initialTab) }
     var searchQuery by remember { mutableStateOf("") }
     var sportFilter by remember { mutableStateOf<SportType?>(null) }
     var currentBox by remember { mutableStateOf<MapBoundingBox?>(null) }
@@ -159,7 +164,15 @@ fun MapsScreen(
     var is3DEnabled by remember { mutableStateOf(false) }
     var recenterSignal by remember { mutableIntStateOf(0) }
     var showLayersSheet by remember { mutableStateOf(false) }
-    var sheetExpanded by remember(initialTab) { mutableStateOf(initialTab == 1) }
+    var sheetExpanded by remember { mutableStateOf(initialTab == 1) }
+
+    LaunchedEffect(initialTabNonce) {
+        if (initialTabNonce > 0) {
+            selectedTab = initialTab
+            sheetExpanded = (initialTab == 1)
+            onInitialTabConsumed()
+        }
+    }
 
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -236,6 +249,7 @@ fun MapsScreen(
         fun registerUpdates() {
             if (registered) return
             runCatching {
+                var anyRegistered = false
                 val hasGps = lm.isProviderEnabled(LocationManager.GPS_PROVIDER)
                 if (hasGps) {
                     lm.requestLocationUpdates(
@@ -245,6 +259,7 @@ fun MapsScreen(
                         listener,
                         Looper.getMainLooper()
                     )
+                    anyRegistered = true
                 }
                 val hasFused = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                     lm.allProviders.contains(LocationManager.FUSED_PROVIDER)
@@ -260,6 +275,7 @@ fun MapsScreen(
                         context.mainExecutor,
                         listener
                     )
+                    anyRegistered = true
                 }
                 if (!hasGps && !hasFused && lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
                     lm.requestLocationUpdates(
@@ -269,8 +285,9 @@ fun MapsScreen(
                         listener,
                         Looper.getMainLooper()
                     )
+                    anyRegistered = true
                 }
-                registered = true
+                registered = anyRegistered
             }
         }
 
@@ -286,7 +303,11 @@ fun MapsScreen(
 
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> registerUpdates()
+                Lifecycle.Event.ON_RESUME -> {
+                    val grantedNow = hasLocationPermission()
+                    if (grantedNow != locationGranted) locationGranted = grantedNow
+                    if (grantedNow) registerUpdates() else unregisterUpdates()
+                }
                 Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP, Lifecycle.Event.ON_DESTROY -> unregisterUpdates()
                 else -> Unit
             }
@@ -307,7 +328,10 @@ fun MapsScreen(
 
     var previewRoute by remember { mutableStateOf<SavedRouteEntity?>(null) }
     var showDownloadDialog by remember { mutableStateOf(false) }
-    var exportRouteTarget by remember { mutableStateOf<SavedRouteEntity?>(null) }
+    var pendingDeleteRoute by remember { mutableStateOf<SavedRouteEntity?>(null) }
+    var pendingDeleteRegion by remember { mutableStateOf<com.example.data.db.OfflineMapRegionEntity?>(null) }
+    var showClearCacheDialog by remember { mutableStateOf(false) }
+    var exportRouteId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<Long?>(null) }
 
     val importRouteLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -320,11 +344,14 @@ fun MapsScreen(
     val exportRouteLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/gpx+xml")
     ) { uri ->
-        val target = exportRouteTarget
+        val targetId = exportRouteId
+        val target = targetId?.let { id -> routes.firstOrNull { it.id == id } }
         if (uri != null && target != null) {
             viewModel.exportRouteGpx(context, target, uri)
+        } else if (uri != null && targetId != null) {
+            viewModel.emitMessage("Could not find selected route to export.")
         }
-        exportRouteTarget = null
+        exportRouteId = null
     }
 
     val filteredRoutes by remember(routes, searchQuery, sportFilter) {
@@ -806,12 +833,13 @@ fun MapsScreen(
                         .fillMaxWidth()
                         .pointerInput(Unit) {
                             var accumulated = 0f
+                            val dragThresholdPx = with(density) { 12.dp.toPx() }
                             detectVerticalDragGestures(
                                 onDragStart = { accumulated = 0f },
                                 onVerticalDrag = { _, dragAmount -> accumulated += dragAmount },
                                 onDragEnd = {
-                                    if (accumulated < -36f) sheetExpanded = true
-                                    else if (accumulated > 36f) sheetExpanded = false
+                                    if (accumulated < -dragThresholdPx) sheetExpanded = true
+                                    else if (accumulated > dragThresholdPx) sheetExpanded = false
                                 }
                             )
                         }
@@ -846,7 +874,10 @@ fun MapsScreen(
                                     points = pts,
                                     unitSystem = prefs.unitSystem,
                                     isSelected = isSelected,
-                                    onSelect = { previewRoute = route },
+                                    onSelect = {
+                                        cameraMode = MapCameraMode.NONE
+                                        previewRoute = route
+                                    },
                                     onFollow = { onFollowRoute(route) }
                                 )
                             }
@@ -873,6 +904,8 @@ fun MapsScreen(
                             Text(
                                 text = when {
                                     selectedTab == 1 && isRegionsLoading -> stringResource(R.string.loading_offline_areas)
+                                    selectedTab == 1 && regions.isEmpty() -> "Pan and zoom the map, then tap \"Save Area\" to download offline tiles."
+                                    selectedTab == 1 -> "Swipe up to manage ${regions.size} downloaded offline area(s) and tile cache."
                                     selectedTab == 0 && isRoutesLoading -> stringResource(R.string.loading_routes)
                                     routes.isEmpty() -> "Tap GPX to import a route or swipe up to manage offline maps."
                                     else -> "Swipe up to view ${filteredRoutes.size} matching route(s) and offline regions."
@@ -1006,12 +1039,12 @@ fun MapsScreen(
                                                     )
                                                 }
                                                 IconButton(onClick = {
-                                                    exportRouteTarget = route
-                                                    exportRouteLauncher.launch("${route.name.replace(" ", "_")}.gpx")
+                                                    exportRouteId = route.id
+                                                    exportRouteLauncher.launch("${Formatters.sanitizeFileName(route.name, "route")}.gpx")
                                                 }) {
                                                     Icon(Icons.Default.FileDownload, contentDescription = "Export route GPX")
                                                 }
-                                                IconButton(onClick = { viewModel.deleteRoute(route) }) {
+                                                IconButton(onClick = { pendingDeleteRoute = route }) {
                                                     Icon(Icons.Default.Delete, contentDescription = "Delete route")
                                                 }
                                             }
@@ -1043,7 +1076,7 @@ fun MapsScreen(
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 OutlinedButton(
-                                    onClick = { viewModel.clearTileCache() },
+                                    onClick = { showClearCacheDialog = true },
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(48.dp)
@@ -1088,7 +1121,7 @@ fun MapsScreen(
                             ) {
                                 item {
                                     OutlinedButton(
-                                        onClick = { viewModel.clearTileCache() },
+                                        onClick = { showClearCacheDialog = true },
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .height(48.dp)
@@ -1151,7 +1184,7 @@ fun MapsScreen(
                                                     color = MaterialTheme.colorScheme.tertiary
                                                 )
                                             }
-                                            IconButton(onClick = { viewModel.deleteOfflineRegion(region) }) {
+                                            IconButton(onClick = { pendingDeleteRegion = region }) {
                                                 Icon(Icons.Default.Delete, contentDescription = "Remove region")
                                             }
                                         }
@@ -1178,10 +1211,10 @@ fun MapsScreen(
         var regionName by remember { mutableStateOf("Home Area") }
         var minZoom by remember { mutableFloatStateOf(10f) }
         var maxZoom by remember { mutableFloatStateOf(14f) }
-        val isOnline = remember(showDownloadDialog) { OfflineMapManager.hasInternetConnection(context) }
-        val activeBox = currentBox ?: MapBoundingBox(north = 23.08, east = 72.64, south = 22.96, west = 72.50)
+        val isOnline = OfflineMapManager.hasInternetConnection(context)
+        val activeBox = currentBox
         val estimated = remember(activeBox, minZoom, maxZoom) {
-            GeoMath.estimateOsmTiles(
+            if (activeBox == null) 0 else GeoMath.estimateOsmTiles(
                 activeBox.north,
                 activeBox.south,
                 activeBox.east,
@@ -1195,7 +1228,10 @@ fun MapsScreen(
             onDismissRequest = { showDownloadDialog = false },
             title = { Text("Download Offline Map") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     if (!isOnline) {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
@@ -1209,6 +1245,13 @@ fun MapsScreen(
                                 modifier = Modifier.padding(10.dp)
                             )
                         }
+                    }
+                    if (activeBox == null) {
+                        Text(
+                            text = "Waiting for the map bounds to finish loading…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                     OutlinedTextField(
                         value = regionName,
@@ -1252,14 +1295,15 @@ fun MapsScreen(
             },
             confirmButton = {
                 Button(
-                    enabled = isOnline && !exceedsLimit,
+                    enabled = isOnline && activeBox != null && !exceedsLimit,
                     onClick = {
+                        val box = activeBox ?: return@Button
                         showDownloadDialog = false
                         selectedTab = 1
                         sheetExpanded = true
                         viewModel.downloadOfflineRegion(
                             name = regionName.trim().ifEmpty { "Offline Region" },
-                            box = activeBox,
+                            box = box,
                             minZoom = minZoom.toInt(),
                             maxZoom = maxZoom.toInt().coerceAtLeast(minZoom.toInt()),
                             isDark = isDark
@@ -1271,6 +1315,67 @@ fun MapsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showDownloadDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    pendingDeleteRoute?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteRoute = null },
+            title = { Text("Delete route?") },
+            text = { Text("Remove \"${target.name}\" from your saved routes?") },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    onClick = {
+                        pendingDeleteRoute = null
+                        if (previewRoute?.id == target.id) previewRoute = null
+                        viewModel.deleteRoute(target)
+                    }
+                ) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteRoute = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    pendingDeleteRegion?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteRegion = null },
+            title = { Text("Remove offline area?") },
+            text = { Text("Delete \"${target.name}\" and its cached offline map tiles?") },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    onClick = {
+                        pendingDeleteRegion = null
+                        viewModel.deleteOfflineRegion(target)
+                    }
+                ) { Text("Remove") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteRegion = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showClearCacheDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearCacheDialog = false },
+            title = { Text("Clear tile cache?") },
+            text = { Text("Remove ambient cached map tiles (${Formatters.formatBytes(cacheSizeBytes)}) to free up storage?") },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    onClick = {
+                        showClearCacheDialog = false
+                        viewModel.clearTileCache()
+                    }
+                ) { Text("Clear") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearCacheDialog = false }) { Text("Cancel") }
             }
         )
     }
@@ -1344,11 +1449,11 @@ private fun CompactRoutePreviewCard(
         ),
         modifier = Modifier
             .width(300.dp)
-            .height(124.dp)
+            .heightIn(min = 124.dp)
     ) {
         Row(
             modifier = Modifier
-                .fillMaxSize()
+                .fillMaxWidth()
                 .padding(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {

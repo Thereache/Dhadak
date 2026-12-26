@@ -33,8 +33,12 @@ object SafBackupWriter {
         return "$BACKUP_FILE_PREFIX${sdf.format(Date(timestampMs))}$BACKUP_FILE_SUFFIX"
     }
 
+    private val managedBackupRegex = Regex(
+        """^${Regex.escape(BACKUP_FILE_PREFIX)}\d{8}_\d{6}(?: \(\d+\))?${Regex.escape(BACKUP_FILE_SUFFIX)}(?: \(\d+\))?$"""
+    )
+
     fun isManagedBackupFile(displayName: String): Boolean =
-        displayName.startsWith(BACKUP_FILE_PREFIX) && displayName.endsWith(BACKUP_FILE_SUFFIX)
+        managedBackupRegex.matches(displayName)
 
     /**
      * Pure pruning selector: keeps the newest [maxKeep] managed backup files (by timestamp,

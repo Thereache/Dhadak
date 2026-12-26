@@ -113,6 +113,7 @@ fun DhadakApp(viewModel: MainViewModel) {
     val recoverableWorkout by viewModel.recoverableWorkout.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var mapsInitialTab by remember { mutableIntStateOf(0) }
+    var mapsTabRequestNonce by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(Unit) {
         viewModel.uiMessages.collect { message ->
@@ -238,6 +239,7 @@ fun DhadakApp(viewModel: MainViewModel) {
                                 onStartRecord = { navigateToTab(DhadakRoutes.RECORD) },
                                 onOpenOfflineMaps = {
                                     mapsInitialTab = 1
+                                    mapsTabRequestNonce++
                                     navigateToTab(DhadakRoutes.MAPS)
                                 }
                             )
@@ -246,6 +248,8 @@ fun DhadakApp(viewModel: MainViewModel) {
                             MapsScreen(
                                 viewModel = viewModel,
                                 initialTab = mapsInitialTab,
+                                initialTabNonce = mapsTabRequestNonce,
+                                onInitialTabConsumed = { mapsInitialTab = 0 },
                                 onFollowRoute = { route ->
                                     viewModel.selectFollowRoute(route)
                                     navigateToTab(DhadakRoutes.RECORD)
@@ -272,6 +276,7 @@ fun DhadakApp(viewModel: MainViewModel) {
                                 viewModel = viewModel,
                                 onOpenOfflineMaps = {
                                     mapsInitialTab = 1
+                                    mapsTabRequestNonce++
                                     navigateToTab(DhadakRoutes.MAPS)
                                 }
                             )

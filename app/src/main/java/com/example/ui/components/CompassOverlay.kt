@@ -216,11 +216,12 @@ fun rememberNavigationHeadingDegrees(
         }
     }
 
+    val hasSensor = remember(context) { hasDeviceCompassSensor(context) }
+
     // Push GPS bearing updates while enabled and moving (covers both normal movement and no-sensor devices).
-    LaunchedEffect(enabled, gpsBearingDegrees, gpsSpeedMps) {
+    LaunchedEffect(enabled, gpsBearingDegrees, gpsSpeedMps, hasSensor) {
         if (!enabled) return@LaunchedEffect
         val validGps = gpsBearingDegrees?.takeIf { it.isFinite() } ?: return@LaunchedEffect
-        val hasSensor = hasDeviceCompassSensor(context)
         if (gpsSpeedMps >= GPS_BEARING_MIN_SPEED_MPS || !hasSensor) {
             smoother.update(validGps)?.let { heading = it }
         }
@@ -250,11 +251,24 @@ fun rememberNavigationHeadingDegrees(
         var hasGravity = false
         var hasMag = false
         var registered = false
+        val cachedDisplayRotation = java.util.concurrent.atomic.AtomicInteger(
+            displayManager?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: Surface.ROTATION_0
+        )
+        val displayListener = object : DisplayManager.DisplayListener {
+            override fun onDisplayAdded(displayId: Int) = Unit
+            override fun onDisplayRemoved(displayId: Int) = Unit
+            override fun onDisplayChanged(displayId: Int) {
+                if (displayId == Display.DEFAULT_DISPLAY) {
+                    cachedDisplayRotation.set(
+                        displayManager?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: Surface.ROTATION_0
+                    )
+                }
+            }
+        }
+        displayManager?.registerDisplayListener(displayListener, null)
 
         fun pushRotationMatrix() {
-            val displayRotation = displayManager?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation
-                ?: Surface.ROTATION_0
-            val (axisX, axisY) = when (displayRotation) {
+            val (axisX, axisY) = when (cachedDisplayRotation.get()) {
                 Surface.ROTATION_90 -> SensorManager.AXIS_Y to SensorManager.AXIS_MINUS_X
                 Surface.ROTATION_180 -> SensorManager.AXIS_MINUS_X to SensorManager.AXIS_MINUS_Y
                 Surface.ROTATION_270 -> SensorManager.AXIS_MINUS_Y to SensorManager.AXIS_X
@@ -336,6 +350,7 @@ fun rememberNavigationHeadingDegrees(
         lifecycleOwner.lifecycle.addObserver(observer)
 
         onDispose {
+            displayManager?.unregisterDisplayListener(displayListener)
             lifecycleOwner.lifecycle.removeObserver(observer)
             unregisterSensors()
         }
@@ -360,10 +375,12 @@ fun MapCompassBadge(
     val normalized = normalizeDegrees(bearingDegrees)
     var continuousTarget by remember { mutableFloatStateOf((-normalized).toFloat()) }
     var lastNormalized by remember { mutableStateOf(normalized) }
-    if (abs(shortestAngleDelta(lastNormalized, normalized)) > 0.01) {
+    LaunchedEffect(normalized) {
         val delta = shortestAngleDelta(lastNormalized, normalized)
-        continuousTarget -= delta.toFloat()
-        lastNormalized = normalized
+        if (abs(delta) > 0.01) {
+            continuousTarget -= delta.toFloat()
+            lastNormalized = normalized
+        }
     }
 
     val animatedDialAngle by animateFloatAsState(
@@ -411,6 +428,8 @@ fun MapCompassBadge(
             .semantics { contentDescription = accessibilityText }
     ) {
         Box(contentAlignment = Alignment.Center) {
+            val northPath = remember { Path() }
+            val southPath = remember { Path() }
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val cx = size.width / 2f
                 val cy = size.height / 2f
@@ -447,23 +466,21 @@ fun MapCompassBadge(
                     val northTipY = cy - outerR - 0.5.dp.toPx()
                     val northBaseY = cy - outerR + 5.dp.toPx()
                     val halfBase = 3.2.dp.toPx()
-                    val northPath = Path().apply {
-                        moveTo(cx, northTipY)
-                        lineTo(cx - halfBase, northBaseY)
-                        lineTo(cx + halfBase, northBaseY)
-                        close()
-                    }
+                    northPath.reset()
+                    northPath.moveTo(cx, northTipY)
+                    northPath.lineTo(cx - halfBase, northBaseY)
+                    northPath.lineTo(cx + halfBase, northBaseY)
+                    northPath.close()
                     drawPath(path = northPath, color = northColor)
 
                     val southTipY = cy + outerR + 0.5.dp.toPx()
                     val southBaseY = cy + outerR - 4.5.dp.toPx()
                     val southHalfBase = 2.6.dp.toPx()
-                    val southPath = Path().apply {
-                        moveTo(cx, southTipY)
-                        lineTo(cx - southHalfBase, southBaseY)
-                        lineTo(cx + southHalfBase, southBaseY)
-                        close()
-                    }
+                    southPath.reset()
+                    southPath.moveTo(cx, southTipY)
+                    southPath.lineTo(cx - southHalfBase, southBaseY)
+                    southPath.lineTo(cx + southHalfBase, southBaseY)
+                    southPath.close()
                     drawPath(path = southPath, color = majorTickColor)
                 }
             }

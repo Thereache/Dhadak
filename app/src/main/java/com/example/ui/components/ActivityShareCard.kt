@@ -95,7 +95,7 @@ object ActivityShareCardGenerator {
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             setShadowLayer(8f, 0f, 3f, AndroidColor.argb(140, 0, 0, 0))
         }
-        val unitTitle = if (unitSystem == UnitSystem.METRIC) "KM Splits" else "MI Splits"
+        val unitTitle = if (unitSystem == UnitSystem.METRIC) "KM Splits" else "KM Splits (pace/${unitSystem.distanceUnit})"
         val displaySplits = splits.take(10)
         val rowHeight = 64f
         val listHeight = (displaySplits.size.coerceAtLeast(1)) * rowHeight
@@ -137,7 +137,7 @@ object ActivityShareCardGenerator {
                 emptyPaint
             )
         } else {
-            val maxSpeed = displaySplits.maxOfOrNull { it.avgSpeedMps }?.coerceAtLeast(0.5) ?: 1.0
+            val maxSpeed = displaySplits.map { it.avgSpeedMps }.filter { it.isFinite() }.maxOrNull()?.coerceAtLeast(0.5) ?: 1.0
             val barLeft = marginX + 92f
             val barRightLimit = WIDTH - marginX - 188f
             val maxBarWidth = (barRightLimit - barLeft).coerceAtLeast(120f)
@@ -145,7 +145,8 @@ object ActivityShareCardGenerator {
 
             displaySplits.forEachIndexed { idx, sp ->
                 val centerY = blockStartY + 72f + idx * rowHeight
-                val ratio = (sp.avgSpeedMps / maxSpeed).toFloat().coerceIn(0.18f, 1f)
+                val rawRatio = (sp.avgSpeedMps / maxSpeed).toFloat()
+                val ratio = if (rawRatio.isFinite()) rawRatio.coerceIn(0.18f, 1f) else 0.18f
                 canvas.drawText("${sp.splitNumber}", marginX, centerY + 12f, labelPaint)
 
                 val trackRect = RectF(barLeft, centerY - barHeight / 2f, barRightLimit, centerY + barHeight / 2f)
@@ -227,27 +228,40 @@ object ActivityShareCardGenerator {
         }
         val valuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = white
-            textSize = 54f
+            textSize = 44f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
 
+        val innerWidth = WIDTH - 256f
+        val colWidth = innerWidth / 3f
         val col1 = 128f
-        val col2 = 432f
-        val col3 = 720f
+        val col2 = col1 + colWidth
+        val col3 = col2 + colWidth
+        val maxColTextWidth = colWidth - 18f
+
         canvas.drawText("DISTANCE", col1, 692f, labelPaint)
-        canvas.drawText(Formatters.formatDistance(activity.distanceMeters, unitSystem), col1, 760f, valuePaint)
+        canvas.drawText(
+            ellipsizeText(Formatters.formatDistance(activity.distanceMeters, unitSystem), valuePaint, maxColTextWidth),
+            col1,
+            760f,
+            valuePaint
+        )
 
         canvas.drawText(if (sport.usesPace) "AVG PACE" else "AVG SPEED", col2, 692f, labelPaint)
         canvas.drawText(
-            if (sport.usesPace) Formatters.formatPaceCompact(activity.avgSpeedMps, unitSystem)
-            else Formatters.formatSpeedCompact(activity.avgSpeedMps, unitSystem),
+            ellipsizeText(Formatters.formatPaceOrSpeed(activity.avgSpeedMps, sport, unitSystem), valuePaint, maxColTextWidth),
             col2,
             760f,
             valuePaint
         )
 
         canvas.drawText("TIME", col3, 692f, labelPaint)
-        canvas.drawText(Formatters.formatDuration(activity.movingMillis), col3, 760f, valuePaint)
+        canvas.drawText(
+            ellipsizeText(Formatters.formatDuration(activity.movingMillis), valuePaint, maxColTextWidth),
+            col3,
+            760f,
+            valuePaint
+        )
 
         return bitmap
     }
@@ -592,6 +606,9 @@ object ActivityShareCardGenerator {
         var end = text.length
         while (end > 3 && paint.measureText(text.substring(0, end) + "…") > maxWidth) {
             end--
+            if (end > 0 && Character.isLowSurrogate(text[end])) {
+                end--
+            }
         }
         return text.substring(0, end).trimEnd() + "…"
     }
@@ -675,7 +692,7 @@ object ActivityShareCardGenerator {
         val intent = withContext(Dispatchers.IO) {
             cleanupShareCache(context)
             val safeName = activity.title.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(40).ifBlank { "workout" }
-            val outFile = resolveSafeShareFile(context, "${safeName}.gpx")
+            val outFile = resolveSafeShareFile(context, "dhadak_${safeName}_${System.currentTimeMillis()}.gpx")
             val xml = GpxManager.exportRoute(activity.title, activity.sportCode, points)
             outFile.writeText(xml, Charsets.UTF_8)
             val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)

@@ -631,7 +631,7 @@ fun ProgressScreen(
                     }
                 } else {
                     items(segments, key = { it.id }) { seg ->
-                        val efforts = effortsBySegment[seg.id].orEmpty().sortedBy { it.elapsedMillis }
+                        val efforts = effortsBySegment[seg.id].orEmpty()
                         val best = efforts.firstOrNull()
                         val sport = SportType.fromCode(seg.sportCode)
                         Card(
@@ -683,8 +683,14 @@ fun ProgressScreen(
     }
 
     if (showGoalDialog) {
-        var distInput by remember { mutableStateOf(prefs.weeklyDistanceGoalKm.toInt().toString()) }
+        val initialDist = remember(prefs.weeklyDistanceGoalKm) {
+            if (prefs.weeklyDistanceGoalKm % 1.0 == 0.0) prefs.weeklyDistanceGoalKm.toInt().toString()
+            else "%.1f".format(java.util.Locale.US, prefs.weeklyDistanceGoalKm)
+        }
+        var distInput by remember { mutableStateOf(initialDist) }
         var timeInput by remember { mutableStateOf(prefs.weeklyTimeGoalMinutes.toInt().toString()) }
+        val parsedDist = distInput.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 1.0 }
+        val parsedTime = timeInput.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 15.0 }
         AlertDialog(
             onDismissRequest = { showGoalDialog = false },
             title = { Text("Weekly Training Goals") },
@@ -692,14 +698,19 @@ fun ProgressScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
                         value = distInput,
-                        onValueChange = { distInput = it.filter { c -> c.isDigit() || c == '.' } },
+                        onValueChange = { raw ->
+                            val filtered = raw.filter { c -> c.isDigit() || c == '.' }
+                            if (filtered.count { it == '.' } <= 1 && filtered.length <= 7) {
+                                distInput = filtered
+                            }
+                        },
                         label = { Text("Distance goal (km)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = timeInput,
-                        onValueChange = { timeInput = it.filter { c -> c.isDigit() } },
+                        onValueChange = { timeInput = it.filter { c -> c.isDigit() }.take(6) },
                         label = { Text("Time goal (minutes)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
@@ -707,12 +718,13 @@ fun ProgressScreen(
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    val d = distInput.toDoubleOrNull() ?: prefs.weeklyDistanceGoalKm
-                    val t = timeInput.toDoubleOrNull() ?: prefs.weeklyTimeGoalMinutes
-                    viewModel.setWeeklyGoals(d, t)
-                    showGoalDialog = false
-                }) { Text("Save") }
+                Button(
+                    enabled = parsedDist != null && parsedTime != null,
+                    onClick = {
+                        viewModel.setWeeklyGoals(parsedDist ?: return@Button, parsedTime ?: return@Button)
+                        showGoalDialog = false
+                    }
+                ) { Text("Save") }
             },
             dismissButton = {
                 TextButton(onClick = { showGoalDialog = false }) { Text("Cancel") }
@@ -736,11 +748,11 @@ private fun WeeklyAreaLineChart(
     units: UnitSystem,
     accentColor: Color
 ) {
-    val values = remember(buckets, metric) {
+    val values = remember(buckets, metric, units) {
         buckets.map { b ->
             when (metric) {
                 "TIME" -> b.movingMillis / 60_000.0
-                "ELEVATION" -> b.elevationGainMeters
+                "ELEVATION" -> if (units == UnitSystem.METRIC) b.elevationGainMeters else b.elevationGainMeters * 3.28084
                 else -> if (units == UnitSystem.METRIC) b.distanceMeters / 1000.0 else b.distanceMeters / 1609.344
             }.toFloat()
         }
@@ -749,8 +761,8 @@ private fun WeeklyAreaLineChart(
     val niceMax = remember(rawMax) { niceChartMax(rawMax) }
     val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
     val unitSuffix = when (metric) {
-        "TIME" -> "m"
-        "ELEVATION" -> "m"
+        "TIME" -> "min"
+        "ELEVATION" -> units.elevationUnit
         else -> units.distanceUnit
     }
 

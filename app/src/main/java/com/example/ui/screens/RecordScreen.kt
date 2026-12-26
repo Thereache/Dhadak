@@ -90,6 +90,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -127,7 +129,6 @@ import com.example.ui.components.rememberNavigationHeadingDegrees
 import com.example.ui.components.sportIcon
 import com.example.ui.theme.StatusWarningAmber
 import com.example.ui.theme.TelemetryStyleMedium
-import com.example.ui.theme.TelemetryStyleSmall
 import com.example.ui.viewmodel.MainViewModel
 import kotlinx.coroutines.delay
 import kotlin.math.abs
@@ -146,20 +147,26 @@ fun RecordScreen(
     val gearList by viewModel.gearItems.collectAsStateWithLifecycle()
     val followRoute by viewModel.selectedFollowRoute.collectAsStateWithLifecycle()
 
-    var selectedSport by remember(prefs.defaultSport) {
-        mutableStateOf(SportType.fromCode(prefs.defaultSport))
+    var selectedSport by remember { mutableStateOf(SportType.fromCode(prefs.defaultSport)) }
+    var sportInitializedFromPrefs by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(prefs.defaultSport) {
+        if (!sportInitializedFromPrefs && liveState.status == TrackingStatus.IDLE) {
+            selectedSport = SportType.fromCode(prefs.defaultSport)
+            sportInitializedFromPrefs = true
+        }
     }
-    var selectedGearId by remember(selectedSport) {
-        mutableStateOf(
+    var selectedGearId by rememberSaveable(selectedSport) {
+        mutableStateOf<Long?>(
             gearList.firstOrNull { !it.isRetired && it.categoryCode == selectedSport.defaultGearCategory.code && it.isDefaultForSport }?.id
                 ?: gearList.firstOrNull { !it.isRetired && it.categoryCode == selectedSport.defaultGearCategory.code }?.id
         )
     }
+    var gearClearedManually by rememberSaveable(selectedSport) { mutableStateOf(false) }
     LaunchedEffect(gearList, selectedSport) {
         val matching = gearList.filter { !it.isRetired && it.categoryCode == selectedSport.defaultGearCategory.code }
         if (selectedGearId != null && matching.none { it.id == selectedGearId }) {
             selectedGearId = matching.firstOrNull { it.isDefaultForSport }?.id ?: matching.firstOrNull()?.id
-        } else if (selectedGearId == null && matching.isNotEmpty()) {
+        } else if (selectedGearId == null && !gearClearedManually && matching.isNotEmpty()) {
             selectedGearId = matching.firstOrNull { it.isDefaultForSport }?.id ?: matching.firstOrNull()?.id
         }
     }
@@ -172,9 +179,10 @@ fun RecordScreen(
     var showLayersSheet by remember { mutableStateOf(false) }
     var showSportPickerSheet by remember { mutableStateOf(false) }
     var metricsExpanded by remember { mutableStateOf(false) }
-    var isPocketLocked by remember { mutableStateOf(false) }
-    var showSaveDialog by remember { mutableStateOf(false) }
-    var showDiscardDialog by remember { mutableStateOf(false) }
+    var isPocketLocked by rememberSaveable { mutableStateOf(false) }
+    var showSaveDialog by rememberSaveable { mutableStateOf(false) }
+    var showDiscardDialog by rememberSaveable { mutableStateOf(false) }
+    var pausedByFinishTap by rememberSaveable { mutableStateOf(false) }
     var permissionDeniedNote by remember { mutableStateOf(false) }
     var pendingStartSport by remember { mutableStateOf<SportType?>(null) }
 
@@ -192,19 +200,25 @@ fun RecordScreen(
     var countdownSport by remember { mutableStateOf<SportType?>(null) }
     var countdownValue by remember { mutableIntStateOf(3) }
 
-    val startRecordingForSport: (SportType) -> Unit = { sport ->
+    val latestStartRecording by rememberUpdatedState< (SportType) -> Unit > { sport ->
         selectedSport = sport
         val matchingGear = gearList.filter { !it.isRetired && it.categoryCode == sport.defaultGearCategory.code }
-        val gearForSport = selectedGearId?.takeIf { id -> matchingGear.any { it.id == id } }
-            ?: matchingGear.firstOrNull { it.isDefaultForSport }?.id
-            ?: matchingGear.firstOrNull()?.id
+        val gearForSport = if (gearClearedManually) {
+            null
+        } else {
+            selectedGearId?.takeIf { id -> matchingGear.any { it.id == id } }
+                ?: matchingGear.firstOrNull { it.isDefaultForSport }?.id
+                ?: matchingGear.firstOrNull()?.id
+        }
+        val route = followRoute
         TrackingService.start(
             context = context,
             sport = sport,
             gearId = gearForSport,
-            routeId = followRoute?.id,
-            routeName = followRoute?.name,
-            routePointsJson = followRoute?.pointsJson.orEmpty()
+            routeId = route?.id,
+            routeName = route?.name,
+            // Pass empty JSON when routeId is persisted in Room to avoid Binder TransactionTooLargeException.
+            routePointsJson = if (route != null && route.id > 0L) "" else route?.pointsJson.orEmpty()
         )
     }
 
@@ -255,7 +269,7 @@ fun RecordScreen(
         }
     }
 
-    val isPaused = liveState.status == TrackingStatus.PAUSED
+    val isPaused = liveState.status == TrackingStatus.PAUSED || liveState.status == TrackingStatus.AUTO_PAUSED
     val activeRoutePts = if (isActive) liveState.followRoutePoints else followRoute?.points.orEmpty()
     val activeSport = if (isActive) liveState.sport else selectedSport
 
@@ -327,45 +341,79 @@ fun RecordScreen(
             override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
         }
 
-        runCatching {
-            val hasGps = locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)
-            if (hasGps) {
-                locationManager.requestLocationUpdates(
-                    LocationManager.GPS_PROVIDER,
-                    1000L,
-                    0f,
-                    listener,
-                    Looper.getMainLooper()
-                )
-            }
-            val hasFused = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                locationManager.allProviders.contains(LocationManager.FUSED_PROVIDER)
-            if (!hasGps && hasFused && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val request = LocationRequest.Builder(1000L)
-                    .setQuality(LocationRequest.QUALITY_HIGH_ACCURACY)
-                    .setMinUpdateIntervalMillis(500L)
-                    .setMinUpdateDistanceMeters(0f)
-                    .build()
-                locationManager.requestLocationUpdates(
-                    LocationManager.FUSED_PROVIDER,
-                    request,
-                    context.mainExecutor,
-                    listener
-                )
-            }
-            if (!hasGps && !hasFused && locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                locationManager.requestLocationUpdates(
-                    LocationManager.NETWORK_PROVIDER,
-                    2500L,
-                    0f,
-                    listener,
-                    Looper.getMainLooper()
-                )
+        var registered = false
+        fun registerUpdates() {
+            if (registered) return
+            runCatching {
+                var anyRegistered = false
+                val hasGps = locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)
+                if (hasGps) {
+                    locationManager.requestLocationUpdates(
+                        LocationManager.GPS_PROVIDER,
+                        1000L,
+                        0f,
+                        listener,
+                        Looper.getMainLooper()
+                    )
+                    anyRegistered = true
+                }
+                val hasFused = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    locationManager.allProviders.contains(LocationManager.FUSED_PROVIDER)
+                if (!hasGps && hasFused && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val request = LocationRequest.Builder(1000L)
+                        .setQuality(LocationRequest.QUALITY_HIGH_ACCURACY)
+                        .setMinUpdateIntervalMillis(500L)
+                        .setMinUpdateDistanceMeters(0f)
+                        .build()
+                    locationManager.requestLocationUpdates(
+                        LocationManager.FUSED_PROVIDER,
+                        request,
+                        context.mainExecutor,
+                        listener
+                    )
+                    anyRegistered = true
+                }
+                if (!hasGps && !hasFused && locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                    locationManager.requestLocationUpdates(
+                        LocationManager.NETWORK_PROVIDER,
+                        2500L,
+                        0f,
+                        listener,
+                        Looper.getMainLooper()
+                    )
+                    anyRegistered = true
+                }
+                registered = anyRegistered
             }
         }
 
-        onDispose {
+        fun unregisterUpdates() {
+            if (!registered) return
             runCatching { locationManager.removeUpdates(listener) }
+            registered = false
+        }
+
+        val warmupLifecycle = context as? androidx.lifecycle.LifecycleOwner
+        val lifecycleRef = warmupLifecycle?.lifecycle
+        if (lifecycleRef == null || lifecycleRef.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            registerUpdates()
+        }
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    val grantedNow = hasLocationPermission()
+                    if (grantedNow != locationGranted) locationGranted = grantedNow
+                    if (grantedNow) registerUpdates() else unregisterUpdates()
+                }
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP, Lifecycle.Event.ON_DESTROY -> unregisterUpdates()
+                else -> Unit
+            }
+        }
+        lifecycleRef?.addObserver(observer)
+
+        onDispose {
+            lifecycleRef?.removeObserver(observer)
+            unregisterUpdates()
         }
     }
 
@@ -382,7 +430,7 @@ fun RecordScreen(
     }
 
     val displayedCenter = if (isActive) (liveState.lastPoint ?: previewLocation) else previewLocation
-    val displayedAccuracy = if (isActive) (liveState.gpsAccuracyMeters ?: previewAccuracyMeters) else previewAccuracyMeters
+    val displayedAccuracy = if (isActive) liveState.gpsAccuracyMeters else previewAccuracyMeters
     val isPreviewFixStale = previewLocation == null || previewLastFixAtMs <= 0L || (nowMs - previewLastFixAtMs) > 10_000L
     val displayedGpsQuality: GpsSignalQuality = if (isActive) {
         liveState.signalQuality
@@ -396,10 +444,11 @@ fun RecordScreen(
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, countdownSport) {
-        if (countdownSport == null) return@DisposableEffect onDispose {}
+    DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) {
+            if (event == Lifecycle.Event.ON_RESUME) {
+                locationGranted = hasLocationPermission()
+            } else if (event == Lifecycle.Event.ON_STOP && countdownSport != null) {
                 countdownSport = null
             }
         }
@@ -418,7 +467,12 @@ fun RecordScreen(
         countdownValue = 1
         delay(1000L)
         countdownSport = null
-        startRecordingForSport(sport)
+        if (!isActive && hasLocationPermission()) {
+            latestStartRecording(sport)
+        } else if (!hasLocationPermission()) {
+            locationGranted = false
+            permissionDeniedNote = true
+        }
     }
 
     val readyLabel = when {
@@ -435,8 +489,10 @@ fun RecordScreen(
     }
     val readyPulsing = locationGranted && displayedGpsQuality == GpsSignalQuality.SEARCHING
 
-    BackHandler(enabled = countdownSport != null) {
-        countdownSport = null
+    BackHandler(enabled = countdownSport != null || isPocketLocked) {
+        if (countdownSport != null) {
+            countdownSport = null
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -537,8 +593,9 @@ fun RecordScreen(
                             .fillMaxWidth()
                             .testTag("record_weak_gps_warning")
                     ) {
+                        val safeAcc = displayedAccuracy?.takeIf { it.isFinite() }?.roundToInt() ?: 0
                         Text(
-                            text = "Weak GPS signal (±${displayedAccuracy?.roundToInt() ?: 0} m). Move to open sky for a cleaner track, or start anyway.",
+                            text = "Weak GPS signal (±$safeAcc m). Move to open sky for a cleaner track, or start anyway.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onErrorContainer,
                             modifier = Modifier.padding(14.dp)
@@ -618,7 +675,11 @@ fun RecordScreen(
                             matchingGear.forEach { g ->
                                 FilterChip(
                                     selected = selectedGearId == g.id,
-                                    onClick = { selectedGearId = if (selectedGearId == g.id) null else g.id },
+                                    onClick = {
+                                        val next = if (selectedGearId == g.id) null else g.id
+                                        selectedGearId = next
+                                        gearClearedManually = (next == null)
+                                    },
                                     label = { Text(g.name) }
                                 )
                             }
@@ -921,9 +982,10 @@ fun RecordScreen(
                                     .clickable { metricsExpanded = !metricsExpanded }
                                     .padding(start = 16.dp, end = 4.dp, top = 2.dp, bottom = 2.dp)
                             ) {
+                                val safeAcc = displayedAccuracy?.takeIf { it.isFinite() }?.roundToInt()
                                 Text(
-                                    text = if (showAlertTint && displayedAccuracy != null) {
-                                        "$headerText · ±${displayedAccuracy.roundToInt()} m"
+                                    text = if (showAlertTint && safeAcc != null) {
+                                        "$headerText · ±$safeAcc m"
                                     } else headerText,
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
@@ -1099,7 +1161,12 @@ fun RecordScreen(
 
                             OutlinedButton(
                                 onClick = {
-                                    TrackingService.pause(context)
+                                    if (!isPaused) {
+                                        pausedByFinishTap = true
+                                        TrackingService.pause(context)
+                                    } else {
+                                        pausedByFinishTap = false
+                                    }
                                     showSaveDialog = true
                                 },
                                 modifier = Modifier
@@ -1217,11 +1284,22 @@ fun RecordScreen(
         var showMoreDetails by remember { mutableStateOf(false) }
         val matchingGear = gearList.filter { !it.isRetired && it.categoryCode == activeSport.defaultGearCategory.code }
 
+        val dismissSaveDialog = {
+            showSaveDialog = false
+            if (pausedByFinishTap) {
+                pausedByFinishTap = false
+                TrackingService.resume(context)
+            }
+        }
+
         AlertDialog(
-            onDismissRequest = { showSaveDialog = false },
+            onDismissRequest = dismissSaveDialog,
             title = { Text("Save ${activeSport.label}") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -1322,7 +1400,7 @@ fun RecordScreen(
                                     matchingGear.forEach { g ->
                                         FilterChip(
                                             selected = saveGearId == g.id,
-                                            onClick = { saveGearId = g.id },
+                                            onClick = { saveGearId = if (saveGearId == g.id) null else g.id },
                                             label = { Text(g.name) }
                                         )
                                     }
@@ -1352,6 +1430,7 @@ fun RecordScreen(
             confirmButton = {
                 Button(
                     onClick = {
+                        pausedByFinishTap = false
                         showSaveDialog = false
                         viewModel.finishAndSaveWorkout(
                             context = context,
@@ -1368,7 +1447,7 @@ fun RecordScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showSaveDialog = false }) { Text("Back") }
+                TextButton(onClick = dismissSaveDialog) { Text("Back") }
             }
         )
     }

@@ -43,6 +43,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -67,7 +68,9 @@ class TrackingService : Service(), LocationListener {
 
     private var timerJob: Job? = null
     private var prefsJob: Job? = null
+    private var routeLoadJob: Job? = null
     private var currentPrefs = UserPreferences()
+    private var prefsInitialized = false
 
     private val stationaryTracker = StationaryTracker(minDurationMillis = 20_000L, maxSpeedMps = 0.5)
     private val autoResumeDetector = AutoResumeDetector(
@@ -114,6 +117,7 @@ class TrackingService : Service(), LocationListener {
             prefsJob = serviceScope.launch {
                 app.container.preferencesRepository.preferences.collect { prefs ->
                     currentPrefs = prefs
+                    prefsInitialized = true
                     if (!prefs.offRouteAlertsEnabled) {
                         offRouteDetector.reset()
                     }
@@ -222,12 +226,53 @@ class TrackingService : Service(), LocationListener {
         registerLocationUpdates()
         startTimerLoop()
 
-        if (currentPrefs.voiceCuesEnabled) {
-            voiceCueEngine.speak("${sport.label} started. Have a great workout.", urgent = true)
+        routeLoadJob?.cancel()
+        if (routePoints.isEmpty() && routeId != null) {
+            val generation = activeSessionGeneration.get()
+            val repo = (application as? DhadakApplication)?.container?.repository
+            if (repo != null) {
+                routeLoadJob = serviceScope.launch {
+                    val loaded = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                        runCatching { repo.getRouteById(routeId) }.getOrNull()?.let { route ->
+                            route.name to GeoMath.jsonToPoints(route.pointsJson)
+                        }
+                    } ?: return@launch
+                    if (activeSessionGeneration.get() == generation && _trackingState.value.status != TrackingStatus.IDLE) {
+                        _trackingState.update { st ->
+                            st.copy(
+                                followRouteName = st.followRouteName ?: loaded.first,
+                                followRoutePoints = loaded.second
+                            )
+                        }
+                    }
+                }
+            }
         }
-        if (currentPrefs.bandAlertsEnabled) {
-            val subtitle = if (!routeName.isNullOrBlank()) "Following $routeName" else "Live GPS tracking active"
-            notificationHelper.postSmartBandAlert("Dhadak · ${sport.label} Started", subtitle)
+
+        val emitStartupAlerts = { prefs: UserPreferences ->
+            if (prefs.voiceCuesEnabled) {
+                voiceCueEngine.speak("${sport.label} started. Have a great workout.", urgent = true)
+            }
+            if (prefs.bandAlertsEnabled) {
+                val subtitle = if (!routeName.isNullOrBlank()) "Following $routeName" else "Live GPS tracking active"
+                notificationHelper.postSmartBandAlert("Dhadak · ${sport.label} Started", subtitle)
+            }
+        }
+        val app = application as? DhadakApplication
+        if (prefsInitialized || app == null) {
+            emitStartupAlerts(currentPrefs)
+        } else {
+            val generation = activeSessionGeneration.get()
+            serviceScope.launch {
+                val prefs = runCatching {
+                    app.container.preferencesRepository.preferences.first()
+                }.getOrDefault(currentPrefs)
+                currentPrefs = prefs
+                prefsInitialized = true
+                if (activeSessionGeneration.get() == generation && _trackingState.value.status != TrackingStatus.IDLE) {
+                    emitStartupAlerts(prefs)
+                }
+            }
         }
     }
 
@@ -244,6 +289,9 @@ class TrackingService : Service(), LocationListener {
         val anchor = collectedPoints.lastOrNull() ?: current.lastPoint
         pauseAnchorLatitude = anchor?.latitude
         pauseAnchorLongitude = anchor?.longitude
+        // Clear previous fix so resuming at a different spot does not add the paused gap to distanceMeters.
+        lastAcceptedLocation = null
+        lastAcceptedPointAtMillis = 0L
         autoResumeDetector.reset()
         stationaryTracker.markBreakOpenManually()
         offRouteDetector.onPaused()
@@ -280,6 +328,8 @@ class TrackingService : Service(), LocationListener {
         }
         pauseAnchorLatitude = null
         pauseAnchorLongitude = null
+        lastAcceptedLocation = null
+        lastAcceptedPointAtMillis = 0L
         autoResumeDetector.reset()
         stationaryTracker.reset()
         lastTickElapsedMs = nowElapsed
@@ -301,6 +351,7 @@ class TrackingService : Service(), LocationListener {
 
     private fun stopWorkout() {
         timerJob?.cancel()
+        routeLoadJob?.cancel()
         runCatching { locationManager.removeUpdates(this) }
         releaseWakeLock()
         stationaryTracker.reset()
@@ -331,7 +382,7 @@ class TrackingService : Service(), LocationListener {
             while (true) {
                 delay(1000L)
                 val nowElapsed = SystemClock.elapsedRealtime()
-                val delta = (nowElapsed - lastTickElapsedMs).coerceIn(0L, 5000L)
+                val delta = (nowElapsed - lastTickElapsedMs).coerceAtLeast(0L)
                 lastTickElapsedMs = nowElapsed
                 _trackingState.update { st ->
                     if (st.status == TrackingStatus.IDLE) return@update st
@@ -442,7 +493,7 @@ class TrackingService : Service(), LocationListener {
         // While manually paused, watch fixes and auto-resume only when speed AND displacement
         // >= 12 m from pause anchor hold for 3 s.
         if (state.status == TrackingStatus.PAUSED) {
-            handlePausedFix(location, inferredSpeed, atMillis)
+            handlePausedFix(location, inferredSpeed, nowElapsed)
             return
         }
 
@@ -451,6 +502,8 @@ class TrackingService : Service(), LocationListener {
             when (stationaryTracker.onSpeed(inferredSpeed, nowElapsed)) {
                 StationaryTracker.Event.BreakStarted -> {
                     openAutoBreakStartedElapsedMs = stationaryTracker.stationarySinceMillis ?: nowElapsed
+                    lastAcceptedLocation = null
+                    lastAcceptedPointAtMillis = 0L
                     val breakPt = SimplePoint(
                         latitude = location.latitude,
                         longitude = location.longitude,
@@ -484,6 +537,8 @@ class TrackingService : Service(), LocationListener {
                         autoBreakClosedMillis += (nowElapsed - started).coerceAtLeast(0L)
                         openAutoBreakStartedElapsedMs = null
                     }
+                    lastAcceptedLocation = null
+                    lastAcceptedPointAtMillis = 0L
                     _trackingState.update {
                         it.copy(
                             status = TrackingStatus.RECORDING,
@@ -562,11 +617,12 @@ class TrackingService : Service(), LocationListener {
         val newDistance = _trackingState.value.distanceMeters + distDelta
         val (gain, loss) = elevationTracker.addElevation(point.elevation)
 
-        // Route turn cue calculation with monotonic progress index
+        // Route turn cue calculation with monotonic progress index (only advance while on-route
+        // so brief detours on loops/out-and-backs never lock onto the return leg).
         val cueTriple = if (_trackingState.value.followRoutePoints.size >= 3) {
             WorkoutAnalyzer.computeRouteCueWithIndex(point, _trackingState.value.followRoutePoints, followRouteProgressIdx)
         } else null
-        if (cueTriple != null && cueTriple.third >= followRouteProgressIdx) {
+        if (cueTriple != null && cueTriple.second <= 120.0 && cueTriple.third >= followRouteProgressIdx) {
             followRouteProgressIdx = cueTriple.third
         }
 
@@ -616,11 +672,11 @@ class TrackingService : Service(), LocationListener {
         }
     }
 
-    private fun handlePausedFix(location: Location, speedMps: Double, atMillis: Long) {
+    private fun handlePausedFix(location: Location, speedMps: Double, atElapsedMs: Long) {
         val anchorLat = pauseAnchorLatitude ?: location.latitude.also { pauseAnchorLatitude = it }
         val anchorLon = pauseAnchorLongitude ?: location.longitude.also { pauseAnchorLongitude = it }
         val displacement = GeoMath.haversineMeters(anchorLat, anchorLon, location.latitude, location.longitude)
-        if (autoResumeDetector.onSample(speedMps, displacement, atMillis)) {
+        if (autoResumeDetector.onSample(speedMps, displacement, atElapsedMs)) {
             resumeWorkout(autoResumed = true)
         }
     }
@@ -637,16 +693,27 @@ class TrackingService : Service(), LocationListener {
         )
         when (event) {
             is OffRouteDetector.Event.OffRoute -> {
-                val distMeters = event.distanceMeters.toInt()
+                val units = currentPrefs.unitSystem
+                val distLabel = if (units == UnitSystem.IMPERIAL) {
+                    val feet = (event.distanceMeters * 3.28084).toInt()
+                    "$feet feet" to "$feet ft"
+                } else {
+                    val meters = event.distanceMeters.toInt()
+                    "$meters meters" to "$meters m"
+                }
                 vibratePattern(longArrayOf(0L, 250L, 120L, 250L))
-                voiceCueEngine.speak("Off route. $distMeters meters from route.", urgent = true)
+                if (currentPrefs.voiceCuesEnabled) {
+                    voiceCueEngine.speak("Off route. ${distLabel.first} from route.", urgent = true)
+                }
                 if (currentPrefs.bandAlertsEnabled) {
-                    notificationHelper.postSmartBandAlert("Off Route", "$distMeters m from route")
+                    notificationHelper.postSmartBandAlert("Off Route", "${distLabel.second} from route")
                 }
             }
             is OffRouteDetector.Event.BackOnRoute -> {
                 vibratePattern(longArrayOf(0L, 200L))
-                voiceCueEngine.speak("Back on route.", urgent = true)
+                if (currentPrefs.voiceCuesEnabled) {
+                    voiceCueEngine.speak("Back on route.", urgent = true)
+                }
                 if (currentPrefs.bandAlertsEnabled) {
                     notificationHelper.postSmartBandAlert("Back on Route", "Resuming route guidance")
                 }
@@ -698,8 +765,18 @@ class TrackingService : Service(), LocationListener {
 
     @Deprecated("Deprecated in Android API 29")
     override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
-    override fun onProviderEnabled(provider: String) = Unit
-    override fun onProviderDisabled(provider: String) = Unit
+    override fun onProviderEnabled(provider: String) {
+        if (_trackingState.value.status != TrackingStatus.IDLE) {
+            runCatching { locationManager.removeUpdates(this) }
+            registerLocationUpdates()
+        }
+    }
+    override fun onProviderDisabled(provider: String) {
+        if (_trackingState.value.status != TrackingStatus.IDLE) {
+            runCatching { locationManager.removeUpdates(this) }
+            registerLocationUpdates()
+        }
+    }
 
     private fun acquireWakeLock() {
         runCatching {
@@ -816,6 +893,7 @@ class TrackingService : Service(), LocationListener {
             isPersistingSession = false
         }
         timerJob?.cancel()
+        routeLoadJob?.cancel()
         prefsJob?.cancel()
         serviceScope.cancel()
         runCatching { locationManager.removeUpdates(this) }

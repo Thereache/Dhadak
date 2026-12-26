@@ -34,6 +34,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import com.example.data.prefs.UnitSystem
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -89,6 +91,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.map
 import com.example.R
 import com.example.domain.model.SimplePoint
 import com.example.domain.model.SportType
@@ -123,7 +126,11 @@ fun ActivityDetailScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
-    val activity by viewModel.observeActivity(activityId).collectAsStateWithLifecycle(initialValue = null)
+    val activityState by viewModel.observeActivity(activityId)
+        .map<com.example.data.db.ActivityEntity?, com.example.ui.viewmodel.DataLoadState<com.example.data.db.ActivityEntity?>> {
+            com.example.ui.viewmodel.DataLoadState.Loaded(it)
+        }
+        .collectAsStateWithLifecycle(initialValue = com.example.ui.viewmodel.DataLoadState.Loading)
     val trackEntities by viewModel.observeTrackPoints(activityId).collectAsStateWithLifecycle(initialValue = emptyList())
     val splitsState by viewModel.observeSplits(activityId).collectAsStateWithLifecycle(initialValue = null)
     val splits = splitsState.orEmpty()
@@ -155,22 +162,51 @@ fun ActivityDetailScreen(
         }
     }
 
-    val act = activity
-    val points = remember(trackEntities) {
-        trackEntities.map {
-            SimplePoint(
-                latitude = it.latitude,
-                longitude = it.longitude,
-                elevation = it.elevation,
-                timestampMs = it.timestampMs,
-                accuracy = it.accuracy,
-                speedMps = it.speedMps,
-                isPausedSegment = it.isPausedSegment
-            )
+    val act = (activityState as? com.example.ui.viewmodel.DataLoadState.Loaded)?.data
+    val points by androidx.compose.runtime.produceState(initialValue = emptyList<SimplePoint>(), key1 = trackEntities) {
+        value = if (trackEntities.size <= 250) {
+            trackEntities.map {
+                SimplePoint(
+                    latitude = it.latitude,
+                    longitude = it.longitude,
+                    elevation = it.elevation,
+                    timestampMs = it.timestampMs,
+                    accuracy = it.accuracy,
+                    speedMps = it.speedMps,
+                    isPausedSegment = it.isPausedSegment
+                )
+            }
+        } else {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                trackEntities.map {
+                    SimplePoint(
+                        latitude = it.latitude,
+                        longitude = it.longitude,
+                        elevation = it.elevation,
+                        timestampMs = it.timestampMs,
+                        accuracy = it.accuracy,
+                        speedMps = it.speedMps,
+                        isPausedSegment = it.isPausedSegment
+                    )
+                }
+            }
         }
     }
     val maxElevationMeters = remember(points) { points.maxOfOrNull { it.elevation } }
     val segmentMap = remember(allSegments) { allSegments.associateBy { it.id } }
+
+    if (activityState is com.example.ui.viewmodel.DataLoadState.Loading) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .statusBarsPadding(),
+            contentAlignment = Alignment.Center
+        ) {
+            androidx.compose.material3.CircularProgressIndicator()
+        }
+        return
+    }
 
     if (act == null) {
         Box(
@@ -209,8 +245,8 @@ fun ActivityDetailScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        val collapsedHeight = min(332.dp, maxHeight * 0.48f)
-        val expandedHeight = maxHeight * 0.90f
+        val collapsedHeight = min(408.dp, maxHeight * 0.56f)
+        val expandedHeight = if (selectedTab == DetailSheetTab.CHARTS) maxHeight * 0.62f else maxHeight * 0.90f
         val sheetHeight by animateDpAsState(
             targetValue = if (isSheetExpanded) expandedHeight else collapsedHeight,
             animationSpec = spring(
@@ -295,7 +331,13 @@ fun ActivityDetailScreen(
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 FloatingCircleButton(
-                    onClick = { viewModel.saveActivityAsRoute(act) },
+                    onClick = {
+                        if (points.size >= 2) {
+                            viewModel.saveActivityAsRoute(act)
+                        } else {
+                            viewModel.emitMessage("Not enough GPS points to save a route.")
+                        }
+                    },
                     testTag = "detail_save_route_button",
                     contentDescription = "Save as route"
                 ) {
@@ -317,6 +359,7 @@ fun ActivityDetailScreen(
                         DropdownMenuItem(
                             text = { Text("Save Route") },
                             leadingIcon = { Icon(Icons.Default.Route, contentDescription = null) },
+                            enabled = points.size >= 2,
                             onClick = {
                                 showOverflowMenu = false
                                 viewModel.saveActivityAsRoute(act)
@@ -335,9 +378,10 @@ fun ActivityDetailScreen(
                         DropdownMenuItem(
                             text = { Text("Export GPX") },
                             leadingIcon = { Icon(Icons.Default.FileDownload, contentDescription = null) },
+                            enabled = points.size >= 2,
                             onClick = {
                                 showOverflowMenu = false
-                                val fileName = "${act.title.replace(" ", "_")}.gpx"
+                                val fileName = "${Formatters.sanitizeFileName(act.title, "workout")}.gpx"
                                 exportGpxLauncher.launch(fileName)
                             },
                             modifier = Modifier.testTag("detail_export_gpx_button")
@@ -588,7 +632,10 @@ fun ActivityDetailScreen(
                             DetailSheetTab.entries.forEach { tab ->
                                 FilterChip(
                                     selected = selectedTab == tab,
-                                    onClick = { selectedTab = tab },
+                                    onClick = {
+                                        selectedTab = tab
+                                        if (tab != DetailSheetTab.CHARTS) highlightPoint = null
+                                    },
                                     label = { Text(tab.label) },
                                     modifier = Modifier
                                         .weight(1f)
@@ -724,20 +771,26 @@ fun ActivityDetailScreen(
                                             }
                                         } else {
                                             item {
-                                                val maxSpeed = splits.maxOfOrNull { it.avgSpeedMps }?.coerceAtLeast(0.5) ?: 1.0
+                                                val maxSpeed = splits.map { it.avgSpeedMps }.filter { it.isFinite() }.maxOrNull()?.coerceAtLeast(0.5) ?: 1.0
+                                                val headerLabel = when {
+                                                    sport.usesPace && prefs.unitSystem == UnitSystem.METRIC -> "Splits (km pace)"
+                                                    sport.usesPace -> "Splits (1 km · pace/${prefs.unitSystem.distanceUnit})"
+                                                    else -> "Splits (1 km · ${prefs.unitSystem.speedUnit})"
+                                                }
                                                 Card(
                                                     shape = MaterialTheme.shapes.medium,
                                                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
                                                 ) {
                                                     Column(modifier = Modifier.padding(16.dp)) {
                                                         Text(
-                                                            text = "Splits (${prefs.unitSystem.distanceUnit} pace)",
+                                                            text = headerLabel,
                                                             style = MaterialTheme.typography.titleMedium,
                                                             fontWeight = FontWeight.Bold
                                                         )
                                                         Spacer(Modifier.height(10.dp))
                                                         splits.forEach { sp ->
-                                                            val ratio = (sp.avgSpeedMps / maxSpeed).toFloat()
+                                                            val rawRatio = (sp.avgSpeedMps / maxSpeed).toFloat()
+                                                            val ratio = if (rawRatio.isFinite()) rawRatio.coerceIn(0.15f, 1f) else 0.15f
                                                             val elevSign = if (sp.elevationDeltaMeters >= 0) "+" else ""
                                                             SplitBarRow(
                                                                 splitNumber = sp.splitNumber,
@@ -746,7 +799,7 @@ fun ActivityDetailScreen(
                                                                 } else {
                                                                     Formatters.formatSpeed(sp.avgSpeedMps, prefs.unitSystem)
                                                                 },
-                                                                elevationDeltaText = "$elevSign${sp.elevationDeltaMeters.toInt()}m",
+                                                                elevationDeltaText = "$elevSign${Formatters.formatElevation(sp.elevationDeltaMeters, prefs.unitSystem)}",
                                                                 ratio = ratio,
                                                                 accentColor = accent
                                                             )
@@ -827,7 +880,10 @@ fun ActivityDetailScreen(
             onDismissRequest = { showEditDialog = false },
             title = { Text("Edit Workout") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("Notes") }, maxLines = 3, modifier = Modifier.fillMaxWidth())
                     Text("Effort: ${effort.toInt()}/10", style = MaterialTheme.typography.labelMedium)
@@ -835,7 +891,11 @@ fun ActivityDetailScreen(
                     if (matchingGear.isNotEmpty()) {
                         Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             matchingGear.forEach { g ->
-                                FilterChip(selected = editGearId == g.id, onClick = { editGearId = g.id }, label = { Text(g.name) })
+                                FilterChip(
+                                    selected = editGearId == g.id,
+                                    onClick = { editGearId = if (editGearId == g.id) null else g.id },
+                                    label = { Text(g.name) }
+                                )
                             }
                         }
                     }
@@ -881,7 +941,10 @@ fun ActivityDetailScreen(
             onDismissRequest = { showSegmentDialog = false },
             title = { Text("Create Local Segment") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     OutlinedTextField(
                         value = segName,
                         onValueChange = { segName = it },

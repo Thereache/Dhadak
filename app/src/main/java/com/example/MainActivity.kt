@@ -29,6 +29,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.domain.model.TrackingStatus
 import com.example.ui.navigation.DhadakApp
@@ -138,6 +139,7 @@ class MainActivity : ComponentActivity() {
                             val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
                             SideEffect {
                                 dialogWindow?.let { win ->
+                                    WindowCompat.setDecorFitsSystemWindows(win, false)
                                     win.setDimAmount(0f)
                                     win.setBackgroundDrawableResource(android.R.color.transparent)
                                     win.setLayout(
@@ -155,26 +157,26 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
 
-                            if (allowOverLockScreen) {
-                                LockScreenWorkoutView(
-                                    state = liveState,
-                                    unitSystem = prefs.unitSystem
-                                )
-                            } else {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(MaterialTheme.colorScheme.background)
-                                        .pointerInput(Unit) {
-                                            awaitPointerEventScope {
-                                                while (true) {
-                                                    awaitPointerEvent(PointerEventPass.Initial)
-                                                        .changes
-                                                        .forEach { it.consume() }
-                                                }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(MaterialTheme.colorScheme.background)
+                                    .pointerInput(Unit) {
+                                        awaitPointerEventScope {
+                                            while (true) {
+                                                awaitPointerEvent(PointerEventPass.Initial)
+                                                    .changes
+                                                    .forEach { it.consume() }
                                             }
                                         }
-                                )
+                                    }
+                            ) {
+                                if (allowOverLockScreen) {
+                                    LockScreenWorkoutView(
+                                        state = liveState,
+                                        unitSystem = prefs.unitSystem
+                                    )
+                                }
                             }
                         }
                     }

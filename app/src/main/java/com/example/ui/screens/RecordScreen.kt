@@ -86,6 +86,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -99,6 +100,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.domain.model.GpsSignalQuality
+import com.example.domain.model.LiveTrackingState
 import com.example.domain.model.SimplePoint
 import com.example.domain.model.SportType
 import com.example.domain.model.TrackingStatus
@@ -120,6 +122,7 @@ import com.example.ui.theme.StatusWarningAmber
 import com.example.ui.theme.TelemetryStyleMedium
 import com.example.ui.theme.TelemetryStyleSmall
 import com.example.ui.viewmodel.MainViewModel
+import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -177,6 +180,8 @@ fun RecordScreen(
     var locationGranted by remember { mutableStateOf(hasLocationPermission()) }
     var previewLocation by remember { mutableStateOf<SimplePoint?>(null) }
     var previewAccuracyMeters by remember { mutableStateOf<Float?>(null) }
+    var previewLastFixAtMs by remember { mutableLongStateOf(0L) }
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     val startRecordingForSport: (SportType) -> Unit = { sport ->
         selectedSport = sport
@@ -244,7 +249,7 @@ fun RecordScreen(
         val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
         var bestLocation: Location? = null
 
-        fun applyLocation(location: Location) {
+        fun applyLocation(location: Location, isLiveFix: Boolean) {
             val previousBest = bestLocation
             if (!TrackingService.isBetterLocation(location, previousBest)) return
             val newAcc = if (location.hasAccuracy()) location.accuracy else 999f
@@ -270,6 +275,11 @@ fun RecordScreen(
             val meaningfullySharper = location.hasAccuracy() && (prevAcc - newAcc) >= 3f
 
             bestLocation = location
+            previewLastFixAtMs = if (isLiveFix) {
+                System.currentTimeMillis()
+            } else {
+                if (location.time > 0L) location.time else 0L
+            }
             if (prevPoint != null && isStationarySpeed && distFromPrev < holdRadius && !meaningfullySharper) {
                 if (location.hasAccuracy()) {
                     previewAccuracyMeters = location.accuracy
@@ -289,10 +299,10 @@ fun RecordScreen(
             previewAccuracyMeters = if (location.hasAccuracy()) location.accuracy else null
         }
 
-        TrackingService.findBestLastKnownLocation(locationManager)?.let(::applyLocation)
+        TrackingService.findBestLastKnownLocation(locationManager)?.let { applyLocation(it, isLiveFix = false) }
 
         val listener = object : LocationListener {
-            override fun onLocationChanged(location: Location) = applyLocation(location)
+            override fun onLocationChanged(location: Location) = applyLocation(location, isLiveFix = true)
             override fun onProviderEnabled(provider: String) = Unit
             override fun onProviderDisabled(provider: String) = Unit
             @Deprecated("Deprecated in Android API 29")
@@ -341,20 +351,31 @@ fun RecordScreen(
         }
     }
 
+    LaunchedEffect(locationGranted, isActive, previewLastFixAtMs) {
+        if (!locationGranted || isActive) return@LaunchedEffect
+        val current = System.currentTimeMillis()
+        nowMs = current
+        if (previewLastFixAtMs <= 0L) return@LaunchedEffect
+        val remaining = 10_000L - (current - previewLastFixAtMs)
+        if (remaining > 0L) {
+            delay(remaining + 50L)
+            nowMs = System.currentTimeMillis()
+        }
+    }
+
     val displayedCenter = if (isActive) (liveState.lastPoint ?: previewLocation) else previewLocation
     val displayedAccuracy = if (isActive) (liveState.gpsAccuracyMeters ?: previewAccuracyMeters) else previewAccuracyMeters
-    val displayedGpsQuality: GpsSignalQuality? = if (displayedAccuracy != null) {
-        if (isActive) {
-            liveState.signalQuality
-        } else {
-            val accInt = displayedAccuracy.roundToInt()
-            when {
-                accInt <= 10 -> GpsSignalQuality.STRONG
-                accInt <= 25 -> GpsSignalQuality.FAIR
-                else -> GpsSignalQuality.WEAK
-            }
-        }
-    } else null
+    val isPreviewFixStale = previewLocation == null || previewLastFixAtMs <= 0L || (nowMs - previewLastFixAtMs) > 10_000L
+    val displayedGpsQuality: GpsSignalQuality = if (isActive) {
+        liveState.signalQuality
+    } else if (isPreviewFixStale) {
+        GpsSignalQuality.SEARCHING
+    } else {
+        LiveTrackingState(
+            gpsAccuracyMeters = previewAccuracyMeters,
+            isGpsLocked = true
+        ).signalQuality
+    }
 
     // Smooth transition between the clean pre-start Sport Picker and the full-bleed Live Recording map.
     AnimatedContent(
@@ -387,20 +408,20 @@ fun RecordScreen(
                     )
                     val readyLabel = when {
                         !locationGranted -> "Tap Start for GPS"
-                        previewLocation == null -> "Searching GPS"
+                        displayedGpsQuality == GpsSignalQuality.SEARCHING -> "Searching GPS"
                         displayedGpsQuality == GpsSignalQuality.WEAK -> "Weak GPS"
-                        else -> "Ready · GPS"
+                        else -> "Strong GPS"
                     }
                     val readyColor = when {
                         !locationGranted -> MaterialTheme.colorScheme.error
-                        previewLocation == null -> MaterialTheme.colorScheme.primary
+                        displayedGpsQuality == GpsSignalQuality.SEARCHING -> MaterialTheme.colorScheme.primary
                         displayedGpsQuality == GpsSignalQuality.WEAK -> StatusWarningAmber
                         else -> MaterialTheme.colorScheme.tertiary
                     }
                     PulseStatusChip(
                         label = readyLabel,
                         dotColor = readyColor,
-                        isPulsing = locationGranted && previewLocation == null
+                        isPulsing = locationGranted && displayedGpsQuality == GpsSignalQuality.SEARCHING
                     )
                 }
 

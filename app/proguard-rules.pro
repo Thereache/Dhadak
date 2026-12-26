@@ -1,21 +1,39 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# Keep line numbers for LocalErrorLogger crash reports while stripping source file paths.
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Preserve enum names used by DataStore, BackupManager JSON, and Room codes.
+-keepclassmembers enum com.example.** {
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+    <fields>;
+}
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Room database & entities (reinforces Room's bundled consumer rules).
+-keep class * extends androidx.room.RoomDatabase { *; }
+-keep @androidx.room.Entity class com.example.data.db.** { *; }
+-keep @androidx.room.Dao interface com.example.data.db.** { *; }
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# WorkManager instantiates ListenableWorker subclasses reflectively.
+-keep class com.example.data.backup.ScheduledBackupWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+
+# MapLibre native JNI bindings & callbacks.
+-keep class org.maplibre.android.** { *; }
+-keep class org.maplibre.geojson.** { *; }
+-dontwarn org.maplibre.android.**
+-dontwarn org.maplibre.geojson.**
+
+# Moshi / OkHttp optional annotations and runtime checks.
+-keepattributes Signature, *Annotation*, InnerClasses, EnclosingMethod
+-keep class com.squareup.moshi.** { *; }
+-keepclassmembers class * {
+    @com.squareup.moshi.FromJson <methods>;
+    @com.squareup.moshi.ToJson <methods>;
+}
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**

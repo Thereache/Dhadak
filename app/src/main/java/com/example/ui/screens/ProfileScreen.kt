@@ -45,6 +45,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -84,6 +85,7 @@ import com.example.data.prefs.UnitSystem
 import com.example.domain.model.GearCategory
 import com.example.domain.util.Formatters
 import com.example.ui.theme.TelemetryStyleSmall
+import com.example.ui.viewmodel.DataLoadState
 import com.example.ui.viewmodel.MainViewModel
 
 @Composable
@@ -94,7 +96,9 @@ fun ProfileScreen(
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
-    val gearList by viewModel.gearItems.collectAsStateWithLifecycle()
+    val gearState by viewModel.gearItemsState.collectAsStateWithLifecycle()
+    val isGearLoading = gearState is DataLoadState.Loading
+    val gearList = (gearState as? DataLoadState.Loaded)?.data.orEmpty()
     val cacheSizeBytes by viewModel.cacheSizeBytes.collectAsStateWithLifecycle()
 
     var showGearDialog by remember { mutableStateOf(false) }
@@ -204,7 +208,23 @@ fun ProfileScreen(
                         }
                     }
 
-                    if (gearList.isEmpty()) {
+                    if (isGearLoading) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp)
+                                .testTag("profile_gear_loading"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                text = stringResource(R.string.loading_gear),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    } else if (gearList.isEmpty()) {
                         Text(
                             "Add running shoes or bikes to automatically track wear mileage and replacement warnings.",
                             style = MaterialTheme.typography.bodySmall,

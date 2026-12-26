@@ -29,6 +29,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -58,11 +59,13 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
 import com.example.data.prefs.UnitSystem
 import com.example.domain.model.DayActivitySummary
 import com.example.domain.model.PrCategory
@@ -75,6 +78,7 @@ import com.example.ui.components.StatBlock
 import com.example.ui.components.sportAccent
 import com.example.ui.theme.GoldMedal
 import com.example.ui.theme.TelemetryStyleSmall
+import com.example.ui.viewmodel.DataLoadState
 import com.example.ui.viewmodel.MainViewModel
 import java.util.Calendar
 import java.util.Locale
@@ -87,8 +91,12 @@ fun ProgressScreen(
 ) {
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     val progress by viewModel.progressSnapshot.collectAsStateWithLifecycle()
-    val prs by viewModel.personalRecords.collectAsStateWithLifecycle()
-    val segments by viewModel.segments.collectAsStateWithLifecycle()
+    val prsState by viewModel.personalRecordsState.collectAsStateWithLifecycle()
+    val isPrsLoading = prsState is DataLoadState.Loading
+    val prs = (prsState as? DataLoadState.Loaded)?.data.orEmpty()
+    val segmentsState by viewModel.segmentsState.collectAsStateWithLifecycle()
+    val isSegmentsLoading = segmentsState is DataLoadState.Loading
+    val segments = (segmentsState as? DataLoadState.Loaded)?.data.orEmpty()
     val allEfforts by viewModel.allSegmentEfforts.collectAsStateWithLifecycle()
 
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -144,13 +152,13 @@ fun ProgressScreen(
             Tab(
                 selected = selectedTab == 1,
                 onClick = { selectedTab = 1 },
-                text = { Text("PRs (${prs.size})", fontWeight = if (selectedTab == 1) FontWeight.Bold else FontWeight.Normal) },
+                text = { Text(if (isPrsLoading) "PRs" else "PRs (${prs.size})", fontWeight = if (selectedTab == 1) FontWeight.Bold else FontWeight.Normal) },
                 modifier = Modifier.testTag("progress_tab_prs")
             )
             Tab(
                 selected = selectedTab == 2,
                 onClick = { selectedTab = 2 },
-                text = { Text("Segments (${segments.size})", fontWeight = if (selectedTab == 2) FontWeight.Bold else FontWeight.Normal) },
+                text = { Text(if (isSegmentsLoading) "Segments" else "Segments (${segments.size})", fontWeight = if (selectedTab == 2) FontWeight.Bold else FontWeight.Normal) },
                 modifier = Modifier.testTag("progress_tab_segments")
             )
         }
@@ -467,7 +475,33 @@ fun ProgressScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                if (prs.isEmpty()) {
+                if (isPrsLoading) {
+                    item {
+                        Card(
+                            shape = MaterialTheme.shapes.large,
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("progress_prs_loading")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(24.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.width(12.dp))
+                                Text(
+                                    text = stringResource(R.string.loading_prs),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                } else if (prs.isEmpty()) {
                     item {
                         Card(
                             shape = MaterialTheme.shapes.large,
@@ -533,7 +567,33 @@ fun ProgressScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                if (segments.isEmpty()) {
+                if (isSegmentsLoading) {
+                    item {
+                        Card(
+                            shape = MaterialTheme.shapes.large,
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("progress_segments_loading")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(24.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.width(12.dp))
+                                Text(
+                                    text = stringResource(R.string.loading_segments),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                } else if (segments.isEmpty()) {
                     item {
                         Card(
                             shape = MaterialTheme.shapes.large,

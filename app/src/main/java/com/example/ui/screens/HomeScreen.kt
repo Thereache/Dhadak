@@ -32,6 +32,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -52,6 +53,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -69,6 +71,7 @@ import com.example.ui.components.sportAccent
 import com.example.ui.components.sportIcon
 import com.example.ui.theme.GoldMedal
 import com.example.ui.theme.TelemetryStyleSmall
+import com.example.ui.viewmodel.DataLoadState
 import com.example.ui.viewmodel.MainViewModel
 
 @Composable
@@ -79,7 +82,9 @@ fun HomeScreen(
     onOpenOfflineMaps: () -> Unit
 ) {
     val context = LocalContext.current
-    val activities by viewModel.activities.collectAsStateWithLifecycle()
+    val activitiesState by viewModel.activitiesState.collectAsStateWithLifecycle()
+    val isActivitiesLoading = activitiesState is DataLoadState.Loading
+    val activities = (activitiesState as? DataLoadState.Loaded)?.data.orEmpty()
     val gearList by viewModel.gearItems.collectAsStateWithLifecycle()
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     val progress by viewModel.progressSnapshot.collectAsStateWithLifecycle()
@@ -232,8 +237,34 @@ fun HomeScreen(
             SportFilterRow(selected = sportFilter, onSelect = { sportFilter = it })
         }
 
-        // Feed Content or Empty State
-        if (filteredActivities.isEmpty()) {
+        // Feed Content, Loading State, or Empty State
+        if (isActivitiesLoading) {
+            item {
+                Card(
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("home_loading_card")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            text = stringResource(R.string.loading_workouts),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        } else if (filteredActivities.isEmpty()) {
             item {
                 EmptyWorkoutsHeroCard(
                     onStartRecord = onStartRecord,

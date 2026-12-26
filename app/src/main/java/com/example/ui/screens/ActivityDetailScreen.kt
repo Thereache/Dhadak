@@ -54,6 +54,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -82,11 +83,13 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
 import com.example.domain.model.SimplePoint
 import com.example.domain.model.SportType
 import com.example.domain.util.Formatters
@@ -122,7 +125,8 @@ fun ActivityDetailScreen(
     val context = LocalContext.current
     val activity by viewModel.observeActivity(activityId).collectAsStateWithLifecycle(initialValue = null)
     val trackEntities by viewModel.observeTrackPoints(activityId).collectAsStateWithLifecycle(initialValue = emptyList())
-    val splits by viewModel.observeSplits(activityId).collectAsStateWithLifecycle(initialValue = emptyList())
+    val splitsState by viewModel.observeSplits(activityId).collectAsStateWithLifecycle(initialValue = null)
+    val splits = splitsState.orEmpty()
     val efforts by viewModel.observeEffortsForActivity(activityId).collectAsStateWithLifecycle(initialValue = emptyList())
     val allSegments by viewModel.segments.collectAsStateWithLifecycle()
     val gearList by viewModel.gearItems.collectAsStateWithLifecycle()
@@ -690,7 +694,26 @@ fun ActivityDetailScreen(
                                     }
 
                                     DetailSheetTab.SPLITS -> {
-                                        if (splits.isEmpty()) {
+                                        if (splitsState == null) {
+                                            item {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(vertical = 24.dp)
+                                                        .testTag("detail_splits_loading"),
+                                                    horizontalArrangement = Arrangement.Center,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                                    Spacer(Modifier.width(10.dp))
+                                                    Text(
+                                                        text = stringResource(R.string.loading_splits),
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
+                                        } else if (splits.isEmpty()) {
                                             item {
                                                 Text(
                                                     text = "No full splits recorded for this workout.",

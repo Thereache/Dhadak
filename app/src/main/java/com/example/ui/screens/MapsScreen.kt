@@ -54,6 +54,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -84,10 +85,12 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
 import com.example.data.db.SavedRouteEntity
 import com.example.data.map.MapBoundingBox
 import com.example.data.map.OfflineMapManager
@@ -107,6 +110,7 @@ import com.example.ui.components.rememberDeviceHeadingDegrees
 import com.example.ui.components.sportAccent
 import com.example.ui.components.sportIcon
 import com.example.ui.theme.TelemetryStyleSmall
+import com.example.ui.viewmodel.DataLoadState
 import com.example.ui.viewmodel.MainViewModel
 import kotlin.math.abs
 
@@ -118,8 +122,12 @@ fun MapsScreen(
 ) {
     val context = LocalContext.current
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
-    val routes by viewModel.routes.collectAsStateWithLifecycle()
-    val regions by viewModel.offlineRegions.collectAsStateWithLifecycle()
+    val routesState by viewModel.routesState.collectAsStateWithLifecycle()
+    val isRoutesLoading = routesState is DataLoadState.Loading
+    val routes = (routesState as? DataLoadState.Loaded)?.data.orEmpty()
+    val regionsState by viewModel.offlineRegionsState.collectAsStateWithLifecycle()
+    val isRegionsLoading = regionsState is DataLoadState.Loading
+    val regions = (regionsState as? DataLoadState.Loaded)?.data.orEmpty()
     val downloadProgress by viewModel.tileDownloadProgress.collectAsStateWithLifecycle()
     val cacheSizeBytes by viewModel.cacheSizeBytes.collectAsStateWithLifecycle()
 
@@ -408,7 +416,7 @@ fun MapsScreen(
                     )
                 }
                 MapPillChip(
-                    label = "Offline (${regions.size})",
+                    label = if (isRegionsLoading) "Offline" else "Offline (${regions.size})",
                     selected = selectedTab == 1,
                     onClick = {
                         selectedTab = 1
@@ -686,7 +694,8 @@ fun MapsScreen(
                         ) {
                             Text(
                                 text = if (selectedTab == 1) {
-                                    "Offline Areas (${regions.size}) · Cache ${Formatters.formatBytes(cacheSizeBytes)}"
+                                    val countPart = if (isRegionsLoading) "" else " (${regions.size})"
+                                    "Offline Areas$countPart · Cache ${Formatters.formatBytes(cacheSizeBytes)}"
                                 } else {
                                     "Zoom %.1f · Ready for offline routes".format(java.util.Locale.US, currentZoom)
                                 },
@@ -695,10 +704,11 @@ fun MapsScreen(
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = if (routes.isEmpty()) {
-                                    "Tap GPX to import a route or swipe up to manage offline maps."
-                                } else {
-                                    "Swipe up to view ${filteredRoutes.size} matching route(s) and offline regions."
+                                text = when {
+                                    selectedTab == 1 && isRegionsLoading -> stringResource(R.string.loading_offline_areas)
+                                    selectedTab == 0 && isRoutesLoading -> stringResource(R.string.loading_routes)
+                                    routes.isEmpty() -> "Tap GPX to import a route or swipe up to manage offline maps."
+                                    else -> "Swipe up to view ${filteredRoutes.size} matching route(s) and offline regions."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -710,13 +720,13 @@ fun MapsScreen(
                         Tab(
                             selected = selectedTab == 0,
                             onClick = { selectedTab = 0 },
-                            text = { Text("Saved Routes (${filteredRoutes.size})") },
+                            text = { Text(if (isRoutesLoading) "Saved Routes" else "Saved Routes (${filteredRoutes.size})") },
                             modifier = Modifier.testTag("maps_tab_routes")
                         )
                         Tab(
                             selected = selectedTab == 1,
                             onClick = { selectedTab = 1 },
-                            text = { Text("Offline (${regions.size})") },
+                            text = { Text(if (isRegionsLoading) "Offline" else "Offline (${regions.size})") },
                             modifier = Modifier.testTag("maps_tab_offline")
                         )
                     }
@@ -727,7 +737,33 @@ fun MapsScreen(
                             contentPadding = PaddingValues(14.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            if (filteredRoutes.isEmpty()) {
+                            if (isRoutesLoading) {
+                                item {
+                                    Card(
+                                        shape = MaterialTheme.shapes.large,
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("maps_routes_loading")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(20.dp),
+                                            horizontalArrangement = Arrangement.Center,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                                            Spacer(Modifier.width(12.dp))
+                                            Text(
+                                                text = stringResource(R.string.loading_routes),
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            } else if (filteredRoutes.isEmpty()) {
                                 item {
                                     Card(
                                         shape = MaterialTheme.shapes.large,
@@ -844,7 +880,33 @@ fun MapsScreen(
                                     Text("Clear Cached Tiles (${Formatters.formatBytes(cacheSizeBytes)})")
                                 }
                             }
-                            if (regions.isEmpty()) {
+                            if (isRegionsLoading) {
+                                item {
+                                    Card(
+                                        shape = MaterialTheme.shapes.large,
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("maps_regions_loading")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(20.dp),
+                                            horizontalArrangement = Arrangement.Center,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                                            Spacer(Modifier.width(12.dp))
+                                            Text(
+                                                text = stringResource(R.string.loading_offline_areas),
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            } else if (regions.isEmpty()) {
                                 item {
                                     Card(
                                         shape = MaterialTheme.shapes.large,

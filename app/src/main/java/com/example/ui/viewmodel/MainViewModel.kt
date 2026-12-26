@@ -57,6 +57,11 @@ data class SelectedFollowRoute(
     val points: List<SimplePoint>
 )
 
+sealed interface DataLoadState<out T> {
+    data object Loading : DataLoadState<Nothing>
+    data class Loaded<T>(val data: T) : DataLoadState<T>
+}
+
 class MainViewModel(private val container: AppContainer) : ViewModel() {
 
     private val repo = container.repository
@@ -66,25 +71,55 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     val preferences: StateFlow<UserPreferences> = prefsRepo.preferences
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserPreferences())
 
-    val activities: StateFlow<List<ActivityEntity>> = repo.activities
+    val activitiesState: StateFlow<DataLoadState<List<ActivityEntity>>> = repo.activities
+        .map<List<ActivityEntity>, DataLoadState<List<ActivityEntity>>> { DataLoadState.Loaded(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DataLoadState.Loading)
+
+    val activities: StateFlow<List<ActivityEntity>> = activitiesState
+        .map { (it as? DataLoadState.Loaded)?.data.orEmpty() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val routes: StateFlow<List<SavedRouteEntity>> = repo.routes
+    val routesState: StateFlow<DataLoadState<List<SavedRouteEntity>>> = repo.routes
+        .map<List<SavedRouteEntity>, DataLoadState<List<SavedRouteEntity>>> { DataLoadState.Loaded(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DataLoadState.Loading)
+
+    val routes: StateFlow<List<SavedRouteEntity>> = routesState
+        .map { (it as? DataLoadState.Loaded)?.data.orEmpty() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val segments: StateFlow<List<LocalSegmentEntity>> = repo.segments
+    val segmentsState: StateFlow<DataLoadState<List<LocalSegmentEntity>>> = repo.segments
+        .map<List<LocalSegmentEntity>, DataLoadState<List<LocalSegmentEntity>>> { DataLoadState.Loaded(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DataLoadState.Loading)
+
+    val segments: StateFlow<List<LocalSegmentEntity>> = segmentsState
+        .map { (it as? DataLoadState.Loaded)?.data.orEmpty() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val allSegmentEfforts: StateFlow<List<SegmentEffortEntity>> = repo.allSegmentEfforts
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val personalRecords: StateFlow<List<PersonalRecordEntity>> = repo.personalRecords
+    val personalRecordsState: StateFlow<DataLoadState<List<PersonalRecordEntity>>> = repo.personalRecords
+        .map<List<PersonalRecordEntity>, DataLoadState<List<PersonalRecordEntity>>> { DataLoadState.Loaded(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DataLoadState.Loading)
+
+    val personalRecords: StateFlow<List<PersonalRecordEntity>> = personalRecordsState
+        .map { (it as? DataLoadState.Loaded)?.data.orEmpty() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val gearItems: StateFlow<List<GearItemEntity>> = repo.gearItems
+    val gearItemsState: StateFlow<DataLoadState<List<GearItemEntity>>> = repo.gearItems
+        .map<List<GearItemEntity>, DataLoadState<List<GearItemEntity>>> { DataLoadState.Loaded(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DataLoadState.Loading)
+
+    val gearItems: StateFlow<List<GearItemEntity>> = gearItemsState
+        .map { (it as? DataLoadState.Loaded)?.data.orEmpty() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val offlineRegions: StateFlow<List<OfflineMapRegionEntity>> = repo.offlineRegions
+    val offlineRegionsState: StateFlow<DataLoadState<List<OfflineMapRegionEntity>>> = repo.offlineRegions
+        .map<List<OfflineMapRegionEntity>, DataLoadState<List<OfflineMapRegionEntity>>> { DataLoadState.Loaded(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DataLoadState.Loading)
+
+    val offlineRegions: StateFlow<List<OfflineMapRegionEntity>> = offlineRegionsState
+        .map { (it as? DataLoadState.Loaded)?.data.orEmpty() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val progressSnapshot: StateFlow<ProgressSnapshot> = repo.activities

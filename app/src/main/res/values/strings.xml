@@ -37,4 +37,11 @@
     <string name="scheduled_backup_never">Last backup: Never run</string>
     <string name="scheduled_backup_success_format">Last backup: Succeeded · %1$s (%2$s)</string>
     <string name="scheduled_backup_failed_format">Last backup: Failed · %1$s (%2$s)</string>
+    <string name="loading_workouts">Loading workouts…</string>
+    <string name="loading_routes">Loading saved routes…</string>
+    <string name="loading_offline_areas">Loading offline areas…</string>
+    <string name="loading_prs">Loading personal records…</string>
+    <string name="loading_segments">Loading segments…</string>
+    <string name="loading_gear">Loading gear…</string>
+    <string name="loading_splits">Loading splits…</string>
 </resources>

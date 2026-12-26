@@ -6,6 +6,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
+import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -199,7 +200,7 @@ interface ActiveSessionDao {
     @Query("SELECT * FROM active_sessions WHERE id = 1 LIMIT 1")
     suspend fun getSession(): ActiveSessionEntity?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertSession(session: ActiveSessionEntity)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)

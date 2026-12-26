@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.util.Log
+import com.example.data.logging.LocalErrorLogger
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -127,10 +128,14 @@ object SafBackupWriter {
             for (old in toDelete) {
                 val oldUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, old.documentId)
                 runCatching { DocumentsContract.deleteDocument(resolver, oldUri) }
-                    .onFailure { Log.w(TAG, "Failed to prune old backup ${old.displayName}", it) }
+                    .onFailure {
+                        Log.w(TAG, "Failed to prune old backup ${old.displayName}", it)
+                        LocalErrorLogger.warn(TAG, "Failed to prune old backup ${old.displayName}", it)
+                    }
             }
         }.onFailure { err ->
             Log.w(TAG, "Failed to list backup folder for pruning", err)
+            LocalErrorLogger.warn(TAG, "Failed to list backup folder for pruning", err)
         }
 
         return Result.success(fileName)

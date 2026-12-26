@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Watch
 import androidx.compose.material.icons.outlined.BugReport
@@ -78,6 +79,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.R
 import com.example.data.db.GearItemEntity
+import com.example.data.logging.LocalErrorLogger
 import com.example.data.map.MapStyle
 import com.example.data.prefs.BackupSchedule
 import com.example.data.prefs.ThemeMode
@@ -104,6 +106,7 @@ fun ProfileScreen(
     var showGearDialog by remember { mutableStateOf(false) }
     var editingGear by remember { mutableStateOf<GearItemEntity?>(null) }
     var showNameDialog by remember { mutableStateOf(false) }
+    var errorLogSizeBytes by remember { mutableStateOf(LocalErrorLogger.getLogSizeBytes(context)) }
 
     val exportBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
@@ -724,6 +727,76 @@ fun ProfileScreen(
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp)
                         )
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+                    val logClearedMsg = stringResource(R.string.error_log_cleared)
+                    val logShareErrMsg = stringResource(R.string.error_log_share_error)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = stringResource(R.string.error_log_title),
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = if (errorLogSizeBytes > 0L) {
+                                    stringResource(
+                                        R.string.error_log_size_format,
+                                        Formatters.formatBytes(errorLogSizeBytes)
+                                    )
+                                } else {
+                                    stringResource(R.string.error_log_empty)
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("error_log_status_text")
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    val shareIntent = runCatching { LocalErrorLogger.createShareIntent(context) }.getOrNull()
+                                    if (shareIntent != null) {
+                                        runCatching { context.startActivity(shareIntent) }
+                                            .onFailure { viewModel.emitMessage(logShareErrMsg) }
+                                    } else {
+                                        viewModel.emitMessage(logShareErrMsg)
+                                    }
+                                },
+                                enabled = errorLogSizeBytes > 0L,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("error_log_share_button"),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(R.string.error_log_share))
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    LocalErrorLogger.clear(context)
+                                    errorLogSizeBytes = LocalErrorLogger.getLogSizeBytes(context)
+                                    viewModel.emitMessage(logClearedMsg)
+                                },
+                                enabled = errorLogSizeBytes > 0L,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("error_log_clear_button"),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(R.string.error_log_clear))
+                            }
+                        }
                     }
                 }
             }

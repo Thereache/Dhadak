@@ -3,6 +3,7 @@ package com.example
 import android.app.Application
 import android.os.Build
 import android.os.Looper
+import com.example.data.logging.LocalErrorLogger
 import com.example.data.map.OfflineMapManager
 import com.example.ui.components.ActivityShareCardGenerator
 import kotlinx.coroutines.CoroutineScope
@@ -19,6 +20,7 @@ class DhadakApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        LocalErrorLogger.init(applicationContext)
         container = AppContainer(this)
         if (!Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
             // Defer native MapLibre init until the main thread finishes rendering the first frame.

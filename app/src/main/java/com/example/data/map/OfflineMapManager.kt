@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import com.example.BuildConfig
+import com.example.data.logging.LocalErrorLogger
 import com.example.data.db.OfflineMapRegionEntity
 import com.example.domain.util.GeoMath
 import kotlinx.coroutines.Dispatchers
@@ -79,6 +80,7 @@ class OfflineMapManager(private val context: Context) {
                         override fun onDelete() = Unit
                         override fun onError(error: String) {
                             Log.w(TAG, "Deferred offline region delete error: $error")
+                            LocalErrorLogger.warn(TAG, "Deferred offline region delete error: $error")
                         }
                     })
                 }
@@ -131,6 +133,7 @@ class OfflineMapManager(private val context: Context) {
                     httpConfigured = true
                 }.onFailure { err ->
                     Log.w(TAG, "Could not configure custom MapLibre OkHttpClient", err)
+                    LocalErrorLogger.warn(TAG, "Could not configure custom MapLibre OkHttpClient", err)
                 }
             }
         }
@@ -376,6 +379,7 @@ class OfflineMapManager(private val context: Context) {
                                 override fun onError(error: OfflineRegionError) {
                                     if (finished.get()) return
                                     Log.w(TAG, "Offline region error reason=${error.reason} msg=${error.message}")
+                                    LocalErrorLogger.warn(TAG, "Offline region error reason=${error.reason} msg=${error.message}")
                                     val isConnectionError = error.reason == OfflineRegionError.REASON_CONNECTION ||
                                         !hasInternetConnection(context)
                                     transientErrors++
@@ -457,6 +461,7 @@ class OfflineMapManager(private val context: Context) {
             startResult.onFailure { err ->
                 if (!finished.compareAndSet(false, true)) return@onFailure
                 Log.w(TAG, "Failed to create offline region", err)
+                LocalErrorLogger.error(TAG, "Failed to create offline region", err)
                 val msg = err.message?.takeIf { it.isNotBlank() } ?: "Could not start offline map download."
                 _downloadProgress.value = TileDownloadProgress(
                     isDownloading = false,

@@ -23,6 +23,7 @@ import com.example.data.map.MapStyle
 import com.example.data.map.TileDownloadProgress
 import com.example.data.backup.SafBackupWriter
 import com.example.data.backup.ScheduledBackupScheduler
+import com.example.data.logging.LocalErrorLogger
 import com.example.data.prefs.BackupSchedule
 import com.example.data.prefs.ThemeMode
 import com.example.data.prefs.UnitSystem
@@ -403,6 +404,8 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                     context.contentResolver.openInputStream(uri)?.use { stream ->
                         GpxManager.parse(stream)
                     }
+                }.onFailure { err ->
+                    LocalErrorLogger.warn("GpxImport", "Failed to read GPX input", err)
                 }.getOrNull()
             }
             if (parsed == null) {
@@ -466,6 +469,8 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                         out.write(json.toByteArray(Charsets.UTF_8))
                     }
                     true
+                }.onFailure { err ->
+                    LocalErrorLogger.error("BackupExport", "Manual backup write failed", err)
                 }.getOrDefault(false)
             }
             emitMessage(if (ok) "Offline backup saved." else "Could not write backup file.")
@@ -479,6 +484,8 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                     context.contentResolver.openInputStream(uri)?.use { input ->
                         BackupManager.readBoundedUtf8(input)
                     }
+                }.onFailure { err ->
+                    LocalErrorLogger.error("BackupRestore", "Failed to read backup file", err)
                 }.getOrNull()
             }
             if (json.isNullOrBlank()) {
@@ -487,7 +494,10 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             }
             repo.restoreFullBackupJson(json)
                 .onSuccess { count -> emitMessage("Restored $count activities from backup.") }
-                .onFailure { err -> emitMessage(err.message ?: "Restore failed.") }
+                .onFailure { err ->
+                    LocalErrorLogger.error("BackupRestore", "Restore failed: ${err.message}", err)
+                    emitMessage(err.message ?: "Restore failed.")
+                }
         }
     }
 

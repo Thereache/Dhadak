@@ -11,6 +11,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.example.DhadakApplication
+import com.example.data.logging.LocalErrorLogger
 import com.example.data.prefs.BackupSchedule
 import kotlinx.coroutines.flow.first
 import java.io.IOException
@@ -47,6 +48,7 @@ class ScheduledBackupWorker(
 
         val json = runCatching { repo.createFullBackupJson() }.getOrElse { err ->
             val msg = err.message?.takeIf { it.isNotBlank() } ?: "Could not export data."
+            LocalErrorLogger.error("ScheduledBackup", "Export failed: $msg", err)
             prefsRepo.recordBackupResult(now, false, msg)
             return Result.failure()
         }
@@ -65,6 +67,7 @@ class ScheduledBackupWorker(
             },
             onFailure = { err ->
                 val msg = err.message?.takeIf { it.isNotBlank() } ?: "Scheduled backup failed."
+                LocalErrorLogger.error("ScheduledBackup", "Write failed: $msg", err)
                 prefsRepo.recordBackupResult(now, false, msg)
                 if (err is IOException && runAttemptCount < 2) {
                     Result.retry()

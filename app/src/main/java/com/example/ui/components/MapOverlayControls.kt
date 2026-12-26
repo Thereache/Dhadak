@@ -21,7 +21,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.LocationSearching
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -45,6 +47,8 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -63,6 +67,7 @@ fun FloatingMapControlStack(
     onToggle3D: () -> Unit,
     onRecenter: () -> Unit,
     modifier: Modifier = Modifier,
+    cameraMode: MapCameraMode = if (isFollowingUser) MapCameraMode.FOLLOW else MapCameraMode.NONE,
     showRecenter: Boolean = true,
     activeStyleCount: Int = 1
 ) {
@@ -142,22 +147,63 @@ fun FloatingMapControlStack(
         }
 
         if (showRecenter) {
+            val isCompass = cameraMode == MapCameraMode.COMPASS
+            val isFollow = cameraMode == MapCameraMode.FOLLOW
+            val locBg by animateColorAsState(
+                targetValue = if (isCompass) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
+                animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                label = "loc_bg"
+            )
             val locTint by animateColorAsState(
-                targetValue = if (isFollowingUser) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.onSurface,
+                targetValue = when (cameraMode) {
+                    MapCameraMode.COMPASS -> MaterialTheme.colorScheme.onPrimary
+                    MapCameraMode.FOLLOW -> MaterialTheme.colorScheme.primary
+                    MapCameraMode.NONE -> MaterialTheme.colorScheme.onSurface
+                },
+                animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
                 label = "loc_tint"
             )
-            MapControlCircle(
+            val locBorder = when {
+                isCompass -> MaterialTheme.colorScheme.primary
+                isFollow -> MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+                else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+            }
+            val locIcon = when (cameraMode) {
+                MapCameraMode.COMPASS -> Icons.Default.Explore
+                MapCameraMode.FOLLOW -> Icons.Default.MyLocation
+                MapCameraMode.NONE -> Icons.Default.LocationSearching
+            }
+            val locDescription = when (cameraMode) {
+                MapCameraMode.COMPASS -> "Compass heading-up active. Tap to switch to follow north-up"
+                MapCameraMode.FOLLOW -> "Following location north-up. Tap to enable compass heading-up"
+                MapCameraMode.NONE -> "Center on my location and follow"
+            }
+            Surface(
                 onClick = onRecenter,
-                testTag = "map_recenter_button",
-                contentDescription = "Center on my location"
+                shape = CircleShape,
+                color = locBg,
+                border = BorderStroke(
+                    width = if (isCompass || isFollow) 1.5.dp else 1.dp,
+                    color = locBorder
+                ),
+                shadowElevation = 4.dp,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("map_recenter_button")
+                    .semantics { contentDescription = locDescription }
             ) {
-                Icon(
-                    imageVector = Icons.Default.MyLocation,
-                    contentDescription = null,
-                    modifier = Modifier.size(22.dp),
-                    tint = locTint
-                )
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.clip(CircleShape)
+                ) {
+                    Icon(
+                        imageVector = locIcon,
+                        contentDescription = null,
+                        modifier = Modifier.size(22.dp),
+                        tint = locTint
+                    )
+                }
             }
         }
     }

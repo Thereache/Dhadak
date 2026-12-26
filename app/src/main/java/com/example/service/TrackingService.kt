@@ -170,7 +170,9 @@ class TrackingService : Service(), LocationListener {
                 longitude = it.longitude,
                 elevation = if (it.hasAltitude()) it.altitude else 0.0,
                 timestampMs = if (it.time > 0L) it.time else nowWall,
-                accuracy = if (it.hasAccuracy()) it.accuracy else 0f
+                accuracy = if (it.hasAccuracy()) it.accuracy else 0f,
+                speedMps = if (it.hasSpeed()) it.speed.toDouble() else 0.0,
+                bearingDegrees = if (it.hasBearing()) it.bearing else null
             )
         }
 
@@ -522,7 +524,8 @@ class TrackingService : Service(), LocationListener {
             elevation = if (location.hasAltitude()) location.altitude else (collectedPoints.lastOrNull()?.elevation ?: 0.0),
             timestampMs = atMillis,
             accuracy = accuracy,
-            speedMps = inferredSpeed
+            speedMps = inferredSpeed,
+            bearingDegrees = if (location.hasBearing()) location.bearing else null
         )
         collectedPoints.add(point)
         queuePointForPersist(point)

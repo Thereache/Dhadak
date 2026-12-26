@@ -1,10 +1,13 @@
 package com.example.ui.components
 
 import android.content.Context
+import android.hardware.GeomagneticField
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.hardware.display.DisplayManager
+import android.view.Display
 import android.view.Surface
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -20,10 +23,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,7 +37,6 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -42,9 +46,22 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.domain.model.SimplePoint
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
+
+enum class MapCameraMode {
+    NONE,
+    FOLLOW,
+    COMPASS
+}
+
+internal const val HEADING_DEADBAND_DEGREES = 2.5
+internal const val GPS_BEARING_MIN_SPEED_MPS = 1.2
+private const val HEADING_SMOOTH_ALPHA = 0.18
+private const val DECLINATION_RECOMPUTE_MS = 5 * 60 * 1000L
+private const val DECLINATION_RECOMPUTE_DEG = 0.05
 
 internal fun normalizeDegrees(degrees: Double): Double {
     val mod = degrees % 360.0
@@ -74,28 +91,154 @@ internal fun cardinalDirectionLabel(headingDegrees: Double): String {
 }
 
 /**
- * Observes device azimuth heading in degrees [0, 360) using hardware rotation vector
- * (or accelerometer + magnetometer fallback), remapped for current display rotation.
- * Automatically pauses when the lifecycle leaves RESUMED and returns null when no
- * compass sensor is present on the device.
+ * Selects GPS bearing when moving above [minMovingSpeedMps], falling back to the
+ * declination-corrected compass sensor azimuth when stationary or slow.
+ */
+internal fun selectHeadingDegrees(
+    sensorTrueHeadingDegrees: Double?,
+    gpsBearingDegrees: Double?,
+    gpsSpeedMps: Double,
+    minMovingSpeedMps: Double = GPS_BEARING_MIN_SPEED_MPS
+): Double? {
+    val validGpsBearing = gpsBearingDegrees?.takeIf { it.isFinite() }?.let(::normalizeDegrees)
+    return if (validGpsBearing != null && gpsSpeedMps >= minMovingSpeedMps) {
+        validGpsBearing
+    } else {
+        sensorTrueHeadingDegrees?.takeIf { it.isFinite() }?.let(::normalizeDegrees) ?: validGpsBearing
+    }
+}
+
+/**
+ * Smooths heading updates across the 359° -> 0° wrap boundary and suppresses jitter
+ * smaller than [deadbandDegrees].
+ */
+internal class HeadingSmoother(
+    private val alpha: Double = HEADING_SMOOTH_ALPHA,
+    private val deadbandDegrees: Double = HEADING_DEADBAND_DEGREES
+) {
+    private var smoothed: Double? = null
+    private var lastEmitted: Double? = null
+
+    fun update(rawDegrees: Double): Double? {
+        if (!rawDegrees.isFinite()) return null
+        val normalized = normalizeDegrees(rawDegrees)
+        val prevSmoothed = smoothed
+        val nextSmoothed = if (prevSmoothed == null) {
+            normalized
+        } else {
+            normalizeDegrees(prevSmoothed + shortestAngleDelta(prevSmoothed, normalized) * alpha)
+        }
+        smoothed = nextSmoothed
+
+        val emitted = lastEmitted
+        return if (emitted == null || abs(shortestAngleDelta(emitted, nextSmoothed)) >= deadbandDegrees) {
+            lastEmitted = nextSmoothed
+            nextSmoothed
+        } else {
+            null
+        }
+    }
+
+    fun reset() {
+        smoothed = null
+        lastEmitted = null
+    }
+}
+
+fun hasDeviceCompassSensor(context: Context): Boolean {
+    val sm = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager ?: return false
+    return sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR) != null ||
+        (sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) != null &&
+            sm.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD) != null)
+}
+
+/**
+ * Provides smoothed true heading in degrees [0, 360) for heading-up navigation:
+ * - Uses GPS bearing when moving (>= 1.2 m/s) with a valid bearing.
+ * - Uses the phone rotation vector sensor (with accelerometer + magnetometer fallback)
+ *   when still or slow, corrected for screen rotation (via DisplayManager) and magnetic
+ *   declination (via GeomagneticField when location is available).
+ * - Registers hardware sensors ONLY while [enabled] is true and lifecycle is RESUMED.
+ * - Safely falls back to GPS bearing only if no compass sensor exists on the device.
  */
 @Composable
-fun rememberDeviceHeadingDegrees(): Double? {
+fun rememberNavigationHeadingDegrees(
+    enabled: Boolean,
+    location: SimplePoint? = null,
+    gpsBearingDegrees: Double? = location?.bearingDegrees?.toDouble(),
+    gpsSpeedMps: Double = location?.speedMps ?: 0.0
+): Double? {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val view = LocalView.current
+    val smoother = remember { HeadingSmoother() }
     var heading by remember { mutableStateOf<Double?>(null) }
 
-    DisposableEffect(context, lifecycleOwner, view) {
+    val currentLocation by rememberUpdatedState(location)
+    val currentGpsBearing by rememberUpdatedState(gpsBearingDegrees)
+    val currentGpsSpeed by rememberUpdatedState(gpsSpeedMps)
+
+    // Cache magnetic declination so we don't instantiate GeomagneticField on every sensor tick.
+    var cachedDeclination by remember { mutableFloatStateOf(0f) }
+    var declLat by remember { mutableStateOf<Double?>(null) }
+    var declLon by remember { mutableStateOf<Double?>(null) }
+    var declTimeMs by remember { mutableStateOf(0L) }
+
+    fun resolveDeclination(pt: SimplePoint?): Float {
+        if (pt == null) return cachedDeclination
+        val now = if (pt.timestampMs > 0L) pt.timestampMs else System.currentTimeMillis()
+        val prevLat = declLat
+        val prevLon = declLon
+        val shouldRecompute = prevLat == null || prevLon == null ||
+            abs(pt.latitude - prevLat) > DECLINATION_RECOMPUTE_DEG ||
+            abs(pt.longitude - prevLon) > DECLINATION_RECOMPUTE_DEG ||
+            (now - declTimeMs) > DECLINATION_RECOMPUTE_MS
+        if (shouldRecompute) {
+            cachedDeclination = runCatching {
+                GeomagneticField(
+                    pt.latitude.toFloat(),
+                    pt.longitude.toFloat(),
+                    pt.elevation.toFloat(),
+                    now
+                ).declination
+            }.getOrDefault(0f)
+            declLat = pt.latitude
+            declLon = pt.longitude
+            declTimeMs = now
+        }
+        return cachedDeclination
+    }
+
+    // Reset smoother whenever compass mode is disabled so re-entering snaps cleanly to current heading.
+    LaunchedEffect(enabled) {
+        if (!enabled) {
+            smoother.reset()
+            heading = null
+        }
+    }
+
+    // Push GPS bearing updates while enabled and moving (covers both normal movement and no-sensor devices).
+    LaunchedEffect(enabled, gpsBearingDegrees, gpsSpeedMps) {
+        if (!enabled) return@LaunchedEffect
+        val validGps = gpsBearingDegrees?.takeIf { it.isFinite() } ?: return@LaunchedEffect
+        val hasSensor = hasDeviceCompassSensor(context)
+        if (gpsSpeedMps >= GPS_BEARING_MIN_SPEED_MPS || !hasSensor) {
+            smoother.update(validGps)?.let { heading = it }
+        }
+    }
+
+    DisposableEffect(context, lifecycleOwner, enabled) {
+        if (!enabled) {
+            return@DisposableEffect onDispose {}
+        }
+
         val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        val displayManager = context.getSystemService(DisplayManager::class.java)
         val rotationVector = sensorManager?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
         val accelerometer = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
         val magnetometer = sensorManager?.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)
-        val canTrack = sensorManager != null &&
-            (rotationVector != null || (accelerometer != null && magnetometer != null))
+        val hasCompass = rotationVector != null || (accelerometer != null && magnetometer != null)
 
-        if (!canTrack || sensorManager == null) {
-            heading = null
+        if (sensorManager == null || !hasCompass) {
             return@DisposableEffect onDispose {}
         }
 
@@ -106,11 +249,11 @@ fun rememberDeviceHeadingDegrees(): Double? {
         val geomagnetic = FloatArray(3)
         var hasGravity = false
         var hasMag = false
-        var smoothedAzimuth: Double? = null
         var registered = false
 
         fun pushRotationMatrix() {
-            val displayRotation = view.display?.rotation ?: Surface.ROTATION_0
+            val displayRotation = displayManager?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation
+                ?: Surface.ROTATION_0
             val (axisX, axisY) = when (displayRotation) {
                 Surface.ROTATION_90 -> SensorManager.AXIS_Y to SensorManager.AXIS_MINUS_X
                 Surface.ROTATION_180 -> SensorManager.AXIS_MINUS_X to SensorManager.AXIS_MINUS_Y
@@ -119,17 +262,14 @@ fun rememberDeviceHeadingDegrees(): Double? {
             }
             SensorManager.remapCoordinateSystem(rotationMatrix, axisX, axisY, remappedMatrix)
             SensorManager.getOrientation(remappedMatrix, orientationAngles)
-            val rawDegrees = normalizeDegrees(Math.toDegrees(orientationAngles[0].toDouble()))
-            val prev = smoothedAzimuth
-            val next = if (prev == null) {
-                rawDegrees
-            } else {
-                normalizeDegrees(prev + shortestAngleDelta(prev, rawDegrees) * 0.16)
-            }
-            smoothedAzimuth = next
-            if (prev == null || abs(shortestAngleDelta(prev, next)) >= 0.6) {
-                heading = next
-            }
+            val magneticDeg = normalizeDegrees(Math.toDegrees(orientationAngles[0].toDouble()))
+            val trueDeg = normalizeDegrees(magneticDeg + resolveDeclination(currentLocation))
+            val selected = selectHeadingDegrees(
+                sensorTrueHeadingDegrees = trueDeg,
+                gpsBearingDegrees = currentGpsBearing,
+                gpsSpeedMps = currentGpsSpeed
+            ) ?: return
+            smoother.update(selected)?.let { heading = it }
         }
 
         val listener = object : SensorEventListener {
@@ -251,9 +391,9 @@ fun MapCompassBadge(
         else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.38f)
     }
     val accessibilityText = when {
-        isCompassModeActive -> "Compass rotation active, facing $label. Tap to lock map north"
+        isCompassModeActive -> "Compass mode active, facing $label. Tap to reset north and exit compass mode"
         isMapRotated -> "Compass facing $label. Tap to reset map north"
-        else -> "Compass facing $label. Tap to rotate map with compass"
+        else -> "Compass facing $label. Map is north up"
     }
 
     Surface(
@@ -277,16 +417,12 @@ fun MapCompassBadge(
                 val outerR = minOf(cx, cy) - 3.dp.toPx()
 
                 rotate(degrees = animatedDialAngle, pivot = Offset(cx, cy)) {
-                    // 24 radial bezel ticks every 15°, with crisp cardinal ticks every 90°
                     val tickCount = 24
                     for (i in 0 until tickCount) {
                         val deg = i * (360f / tickCount)
                         val isCardinal = i % 6 == 0
                         val isIntercardinal = i % 3 == 0
-                        val isNorthTick = i == 0
-                        val isSouthTick = i == 12
-                        // Leave clean room for the North/South pointer triangles
-                        if (isNorthTick || isSouthTick) continue
+                        if (i == 0 || i == 12) continue
 
                         val rad = Math.toRadians((deg - 90f).toDouble())
                         val innerR = when {
@@ -308,7 +444,6 @@ fun MapCompassBadge(
                         )
                     }
 
-                    // Primary North triangle pointer at 0°
                     val northTipY = cy - outerR - 0.5.dp.toPx()
                     val northBaseY = cy - outerR + 5.dp.toPx()
                     val halfBase = 3.2.dp.toPx()
@@ -320,7 +455,6 @@ fun MapCompassBadge(
                     }
                     drawPath(path = northPath, color = northColor)
 
-                    // Subtle South triangle marker at 180°
                     val southTipY = cy + outerR + 0.5.dp.toPx()
                     val southBaseY = cy + outerR - 4.5.dp.toPx()
                     val southHalfBase = 2.6.dp.toPx()

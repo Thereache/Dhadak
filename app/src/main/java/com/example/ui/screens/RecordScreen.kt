@@ -23,7 +23,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.fadeIn
-import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -108,12 +107,14 @@ import com.example.domain.util.GeoMath
 import com.example.service.TrackingService
 import com.example.ui.components.FloatingMapControlStack
 import com.example.ui.components.MapAttributionIconButton
+import com.example.ui.components.MapCameraMode
 import com.example.ui.components.MapCompassBadge
 import com.example.ui.components.MapLayersBottomSheet
 import com.example.ui.components.OsmMapView
 import com.example.ui.components.PulseStatusChip
 import com.example.ui.components.StatBlock
-import com.example.ui.components.rememberDeviceHeadingDegrees
+import com.example.ui.components.hasDeviceCompassSensor
+import com.example.ui.components.rememberNavigationHeadingDegrees
 import com.example.ui.components.sportIcon
 import com.example.ui.theme.TelemetryStyleMedium
 import com.example.ui.theme.TelemetryStyleSmall
@@ -152,12 +153,11 @@ fun RecordScreen(
         }
     }
 
-    var followCenter by remember { mutableStateOf(true) }
+    var cameraMode by remember { mutableStateOf(MapCameraMode.FOLLOW) }
     var recenterSignal by remember { mutableIntStateOf(0) }
     var is3DEnabled by remember { mutableStateOf(false) }
     var mapBearing by remember { mutableDoubleStateOf(0.0) }
     var bearingResetSignal by remember { mutableIntStateOf(0) }
-    var compassFollowEnabled by remember { mutableStateOf(false) }
     var showLayersSheet by remember { mutableStateOf(false) }
     var showSportPickerSheet by remember { mutableStateOf(false) }
     var metricsExpanded by remember { mutableStateOf(false) }
@@ -281,7 +281,9 @@ fun RecordScreen(
                 longitude = location.longitude,
                 elevation = if (location.hasAltitude()) location.altitude else 0.0,
                 timestampMs = if (location.time > 0L) location.time else System.currentTimeMillis(),
-                accuracy = if (location.hasAccuracy()) location.accuracy else 0f
+                accuracy = if (location.hasAccuracy()) location.accuracy else 0f,
+                speedMps = if (location.hasSpeed()) location.speed.toDouble() else 0.0,
+                bearingDegrees = if (location.hasBearing()) location.bearing else null
             )
             previewAccuracyMeters = if (location.hasAccuracy()) location.accuracy else null
         }
@@ -357,8 +359,7 @@ fun RecordScreen(
     AnimatedContent(
         targetState = isActive,
         transitionSpec = {
-            (fadeIn(animationSpec = tween(260)) + scaleIn(initialScale = 0.97f, animationSpec = tween(260))) togetherWith
-                ExitTransition.None
+            fadeIn(animationSpec = tween(220)) togetherWith ExitTransition.None
         },
         label = "record_phase_transition"
     ) { recordingActive ->
@@ -575,8 +576,25 @@ fun RecordScreen(
             }
         } else {
             // PHASE 2: Full-bleed Live Recording Map View (matches 00:09–00:15)
-            val deviceHeading = rememberDeviceHeadingDegrees()
-            val activeCompassBearing = if (compassFollowEnabled) deviceHeading else null
+            val isCompassMode = cameraMode == MapCameraMode.COMPASS
+            val isFollowingUser = cameraMode != MapCameraMode.NONE
+            val effectiveGpsBearing = liveState.lastPoint?.bearingDegrees?.toDouble()
+                ?: displayedCenter?.bearingDegrees?.toDouble()
+            val effectiveGpsSpeed = maxOf(
+                liveState.currentSpeedMps,
+                displayedCenter?.speedMps ?: 0.0
+            )
+            val navHeading = rememberNavigationHeadingDegrees(
+                enabled = isCompassMode,
+                location = displayedCenter,
+                gpsBearingDegrees = effectiveGpsBearing,
+                gpsSpeedMps = effectiveGpsSpeed
+            )
+            val dotHeading = if (isCompassMode) {
+                navHeading
+            } else {
+                if (effectiveGpsSpeed >= 1.2) effectiveGpsBearing else null
+            }
             Box(modifier = Modifier.fillMaxSize()) {
                 OsmMapView(
                     modifier = Modifier.fillMaxSize(),
@@ -587,18 +605,16 @@ fun RecordScreen(
                     secondaryColorArgb = AndroidColor.parseColor("#1E3A5F"),
                     centerPoint = displayedCenter,
                     defaultZoom = 16.5,
-                    followCenter = followCenter,
+                    followCenter = isFollowingUser,
                     recenterSignal = recenterSignal,
                     tiltDegrees = if (is3DEnabled) 48.0 else 0.0,
-                    compassBearingDegrees = activeCompassBearing,
+                    compassBearingDegrees = if (isCompassMode) navHeading else null,
+                    headingDegrees = dotHeading,
                     bearingResetSignal = bearingResetSignal,
                     showMyLocation = true,
                     showAttributionChip = false,
                     onBearingChanged = { mapBearing = it },
-                    onUserPanned = {
-                        followCenter = false
-                        compassFollowEnabled = false
-                    }
+                    onUserPanned = { cameraMode = MapCameraMode.NONE }
                 )
 
                 // Floating top bar: Back circle + Compass / Audio / Watch buttons
@@ -639,9 +655,8 @@ fun RecordScreen(
                         ) {
                             val isMapRotated = abs(mapBearing) > 2.0
                             val compassHeading = when {
-                                compassFollowEnabled && deviceHeading != null -> deviceHeading
-                                isMapRotated -> mapBearing
-                                else -> deviceHeading ?: mapBearing
+                                isCompassMode && navHeading != null -> navHeading
+                                else -> mapBearing
                             }
                             Surface(
                                 onClick = { viewModel.setVoiceCues(!prefs.voiceCuesEnabled) },
@@ -663,11 +678,11 @@ fun RecordScreen(
                             MapCompassBadge(
                                 bearingDegrees = compassHeading,
                                 isMapRotated = isMapRotated,
-                                isCompassModeActive = compassFollowEnabled && deviceHeading != null,
+                                isCompassModeActive = isCompassMode,
                                 onResetNorth = {
                                     when {
-                                        compassFollowEnabled -> {
-                                            compassFollowEnabled = false
+                                        isCompassMode -> {
+                                            cameraMode = MapCameraMode.FOLLOW
                                             bearingResetSignal++
                                             viewModel.emitMessage("Map locked north")
                                         }
@@ -675,13 +690,8 @@ fun RecordScreen(
                                             bearingResetSignal++
                                             viewModel.emitMessage("Map reset north")
                                         }
-                                        deviceHeading != null -> {
-                                            compassFollowEnabled = true
-                                            viewModel.emitMessage("Compass rotation on")
-                                        }
                                         else -> {
                                             bearingResetSignal++
-                                            viewModel.emitMessage("No compass sensor detected")
                                         }
                                     }
                                 }
@@ -747,15 +757,37 @@ fun RecordScreen(
                         MapAttributionIconButton()
                         FloatingMapControlStack(
                             is3DEnabled = is3DEnabled,
-                            isFollowingUser = followCenter,
+                            isFollowingUser = isFollowingUser,
+                            cameraMode = cameraMode,
+                            showRecenter = true,
                             onOpenLayers = { showLayersSheet = true },
                             onToggle3D = { is3DEnabled = !is3DEnabled },
                             onRecenter = {
                                 if (!locationGranted) {
                                     requestPermissions(startSport = null)
                                 } else {
-                                    followCenter = true
-                                    recenterSignal++
+                                    when (cameraMode) {
+                                        MapCameraMode.NONE -> {
+                                            cameraMode = MapCameraMode.FOLLOW
+                                            recenterSignal++
+                                            if (abs(mapBearing) > 2.0) bearingResetSignal++
+                                        }
+                                        MapCameraMode.FOLLOW -> {
+                                            cameraMode = MapCameraMode.COMPASS
+                                            recenterSignal++
+                                            if (!hasDeviceCompassSensor(context)) {
+                                                viewModel.emitMessage("No compass sensor — using GPS bearing while moving")
+                                            } else {
+                                                viewModel.emitMessage("Compass heading-up on")
+                                            }
+                                        }
+                                        MapCameraMode.COMPASS -> {
+                                            cameraMode = MapCameraMode.FOLLOW
+                                            recenterSignal++
+                                            bearingResetSignal++
+                                            viewModel.emitMessage("Follow mode (North up)")
+                                        }
+                                    }
                                 }
                             },
                             activeStyleCount = 1

@@ -4,7 +4,13 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationListener
 import android.location.LocationManager
+import android.location.LocationRequest
+import android.os.Build
+import android.os.Bundle
+import android.os.Looper
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -68,6 +74,8 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
@@ -89,6 +97,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.db.SavedRouteEntity
@@ -102,11 +113,13 @@ import com.example.domain.util.GeoMath
 import com.example.service.TrackingService
 import com.example.ui.components.FloatingMapControlStack
 import com.example.ui.components.MapAttributionIconButton
+import com.example.ui.components.MapCameraMode
 import com.example.ui.components.MapCompassBadge
 import com.example.ui.components.MapLayersBottomSheet
 import com.example.ui.components.OsmMapView
 import com.example.ui.components.RouteThumbnail
-import com.example.ui.components.rememberDeviceHeadingDegrees
+import com.example.ui.components.hasDeviceCompassSensor
+import com.example.ui.components.rememberNavigationHeadingDegrees
 import com.example.ui.components.sportAccent
 import com.example.ui.components.sportIcon
 import com.example.ui.theme.TelemetryStyleSmall
@@ -138,11 +151,14 @@ fun MapsScreen(
     var currentZoom by remember { mutableDoubleStateOf(13.5) }
     var mapBearing by remember { mutableDoubleStateOf(0.0) }
     var bearingResetSignal by remember { mutableIntStateOf(0) }
-    var compassFollowEnabled by remember { mutableStateOf(false) }
+    var cameraMode by remember { mutableStateOf(MapCameraMode.NONE) }
+    var pendingFollowAfterPermission by remember { mutableStateOf(false) }
     var is3DEnabled by remember { mutableStateOf(false) }
     var recenterSignal by remember { mutableIntStateOf(0) }
     var showLayersSheet by remember { mutableStateOf(false) }
     var sheetExpanded by remember(initialTab) { mutableStateOf(initialTab == 1) }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     fun hasLocationPermission(): Boolean {
         val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
@@ -153,18 +169,22 @@ fun MapsScreen(
     var locationGranted by remember { mutableStateOf(hasLocationPermission()) }
     var userLocation by remember { mutableStateOf<SimplePoint?>(null) }
 
+    fun toSimplePoint(loc: Location): SimplePoint = SimplePoint(
+        latitude = loc.latitude,
+        longitude = loc.longitude,
+        elevation = if (loc.hasAltitude()) loc.altitude else 0.0,
+        timestampMs = if (loc.time > 0L) loc.time else System.currentTimeMillis(),
+        accuracy = if (loc.hasAccuracy()) loc.accuracy else 0f,
+        speedMps = if (loc.hasSpeed()) loc.speed.toDouble() else 0.0,
+        bearingDegrees = if (loc.hasBearing()) loc.bearing else null
+    )
+
     @SuppressLint("MissingPermission")
     fun refreshUserLocation(recenter: Boolean) {
         if (!hasLocationPermission()) return
         val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
         TrackingService.findBestLastKnownLocation(lm)?.let { loc ->
-            userLocation = SimplePoint(
-                latitude = loc.latitude,
-                longitude = loc.longitude,
-                elevation = if (loc.hasAltitude()) loc.altitude else 0.0,
-                timestampMs = if (loc.time > 0L) loc.time else System.currentTimeMillis(),
-                accuracy = if (loc.hasAccuracy()) loc.accuracy else 0f
-            )
+            userLocation = toSimplePoint(loc)
             if (recenter) recenterSignal++
         }
     }
@@ -175,13 +195,104 @@ fun MapsScreen(
         locationGranted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
             result[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         if (locationGranted) {
+            if (pendingFollowAfterPermission) {
+                cameraMode = MapCameraMode.FOLLOW
+                pendingFollowAfterPermission = false
+            }
             refreshUserLocation(recenter = true)
+        } else {
+            pendingFollowAfterPermission = false
         }
     }
 
-    androidx.compose.runtime.LaunchedEffect(locationGranted) {
+    LaunchedEffect(locationGranted) {
         if (locationGranted) {
             refreshUserLocation(recenter = false)
+        }
+    }
+
+    // Stream live GPS updates (speed + bearing) only while Follow or Compass mode is active and screen is resumed.
+    @SuppressLint("MissingPermission")
+    DisposableEffect(context, lifecycleOwner, locationGranted, cameraMode) {
+        if (!locationGranted || cameraMode == MapCameraMode.NONE) {
+            return@DisposableEffect onDispose {}
+        }
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        var registered = false
+
+        val listener = object : LocationListener {
+            override fun onLocationChanged(location: Location) {
+                userLocation = toSimplePoint(location)
+            }
+            override fun onProviderEnabled(provider: String) = Unit
+            override fun onProviderDisabled(provider: String) = Unit
+            @Deprecated("Deprecated in Android API 29")
+            override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
+        }
+
+        fun registerUpdates() {
+            if (registered) return
+            runCatching {
+                val hasGps = lm.isProviderEnabled(LocationManager.GPS_PROVIDER)
+                if (hasGps) {
+                    lm.requestLocationUpdates(
+                        LocationManager.GPS_PROVIDER,
+                        1000L,
+                        0f,
+                        listener,
+                        Looper.getMainLooper()
+                    )
+                }
+                val hasFused = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    lm.allProviders.contains(LocationManager.FUSED_PROVIDER)
+                if (!hasGps && hasFused && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val request = LocationRequest.Builder(1000L)
+                        .setQuality(LocationRequest.QUALITY_HIGH_ACCURACY)
+                        .setMinUpdateIntervalMillis(500L)
+                        .setMinUpdateDistanceMeters(0f)
+                        .build()
+                    lm.requestLocationUpdates(
+                        LocationManager.FUSED_PROVIDER,
+                        request,
+                        context.mainExecutor,
+                        listener
+                    )
+                }
+                if (!hasGps && !hasFused && lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                    lm.requestLocationUpdates(
+                        LocationManager.NETWORK_PROVIDER,
+                        2500L,
+                        0f,
+                        listener,
+                        Looper.getMainLooper()
+                    )
+                }
+                registered = true
+            }
+        }
+
+        fun unregisterUpdates() {
+            if (!registered) return
+            runCatching { lm.removeUpdates(listener) }
+            registered = false
+        }
+
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            registerUpdates()
+        }
+
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> registerUpdates()
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP, Lifecycle.Event.ON_DESTROY -> unregisterUpdates()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            unregisterUpdates()
         }
     }
 
@@ -250,8 +361,17 @@ fun MapsScreen(
         label = "maps_sheet_height"
     )
 
-    val deviceHeading = rememberDeviceHeadingDegrees()
-    val activeCompassBearing = if (compassFollowEnabled) deviceHeading else null
+    val isCompassMode = cameraMode == MapCameraMode.COMPASS
+    val navHeading = rememberNavigationHeadingDegrees(
+        enabled = isCompassMode,
+        location = userLocation
+    )
+    val dotHeading = if (isCompassMode) {
+        navHeading
+    } else {
+        userLocation?.takeIf { it.speedMps >= 1.2 && it.bearingDegrees != null }
+            ?.bearingDegrees?.toDouble()
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         // Full-bleed interactive OpenStreetMap canvas
@@ -262,14 +382,16 @@ fun MapsScreen(
             primaryPolyline = previewPoints,
             centerPoint = userLocation,
             showMyLocation = true,
+            followCenter = cameraMode != MapCameraMode.NONE,
             fitBoundsOnData = previewPoints.size >= 2,
             tiltDegrees = if (is3DEnabled) 48.0 else 0.0,
-            compassBearingDegrees = activeCompassBearing,
+            compassBearingDegrees = if (isCompassMode) navHeading else null,
+            headingDegrees = dotHeading,
             bearingResetSignal = bearingResetSignal,
             recenterSignal = recenterSignal,
             showAttributionChip = false,
             onBearingChanged = { mapBearing = it },
-            onUserPanned = { compassFollowEnabled = false },
+            onUserPanned = { cameraMode = MapCameraMode.NONE },
             onBoundsChanged = { box, zoom ->
                 currentBox = box
                 currentZoom = zoom
@@ -504,21 +626,20 @@ fun MapsScreen(
             }
         }
 
-        // Always-visible live compass dial (tap to toggle Heading-Up rotation with compass or reset North)
+        // Always-visible live compass dial (tap to reset North and exit compass mode)
         val isMapRotated = abs(mapBearing) > 2.0
         val compassHeading = when {
-            compassFollowEnabled && deviceHeading != null -> deviceHeading
-            isMapRotated -> mapBearing
-            else -> deviceHeading ?: mapBearing
+            isCompassMode && navHeading != null -> navHeading
+            else -> mapBearing
         }
         MapCompassBadge(
             bearingDegrees = compassHeading,
             isMapRotated = isMapRotated,
-            isCompassModeActive = compassFollowEnabled && deviceHeading != null,
+            isCompassModeActive = isCompassMode,
             onResetNorth = {
                 when {
-                    compassFollowEnabled -> {
-                        compassFollowEnabled = false
+                    isCompassMode -> {
+                        cameraMode = MapCameraMode.FOLLOW
                         bearingResetSignal++
                         viewModel.emitMessage("Map locked north")
                     }
@@ -526,13 +647,8 @@ fun MapsScreen(
                         bearingResetSignal++
                         viewModel.emitMessage("Map reset north")
                     }
-                    deviceHeading != null -> {
-                        compassFollowEnabled = true
-                        viewModel.emitMessage("Compass rotation on")
-                    }
                     else -> {
                         bearingResetSignal++
-                        viewModel.emitMessage("No compass sensor detected")
                     }
                 }
             },
@@ -558,11 +674,14 @@ fun MapsScreen(
         ) {
             FloatingMapControlStack(
                 is3DEnabled = is3DEnabled,
-                isFollowingUser = false,
+                isFollowingUser = cameraMode != MapCameraMode.NONE,
+                cameraMode = cameraMode,
+                showRecenter = true,
                 onOpenLayers = { showLayersSheet = true },
                 onToggle3D = { is3DEnabled = !is3DEnabled },
                 onRecenter = {
                     if (!hasLocationPermission()) {
+                        pendingFollowAfterPermission = true
                         locationPermissionLauncher.launch(
                             arrayOf(
                                 Manifest.permission.ACCESS_FINE_LOCATION,
@@ -571,7 +690,28 @@ fun MapsScreen(
                         )
                     } else {
                         locationGranted = true
-                        refreshUserLocation(recenter = true)
+                        when (cameraMode) {
+                            MapCameraMode.NONE -> {
+                                cameraMode = MapCameraMode.FOLLOW
+                                refreshUserLocation(recenter = true)
+                                if (abs(mapBearing) > 2.0) bearingResetSignal++
+                            }
+                            MapCameraMode.FOLLOW -> {
+                                cameraMode = MapCameraMode.COMPASS
+                                refreshUserLocation(recenter = true)
+                                if (!hasDeviceCompassSensor(context)) {
+                                    viewModel.emitMessage("No compass sensor — using GPS bearing while moving")
+                                } else {
+                                    viewModel.emitMessage("Compass heading-up on")
+                                }
+                            }
+                            MapCameraMode.COMPASS -> {
+                                cameraMode = MapCameraMode.FOLLOW
+                                refreshUserLocation(recenter = true)
+                                bearingResetSignal++
+                                viewModel.emitMessage("Follow mode (North up)")
+                            }
+                        }
                     }
                 },
                 activeStyleCount = 1

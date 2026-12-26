@@ -1,6 +1,12 @@
 package com.example.ui.components
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
+import android.graphics.Paint
+import android.graphics.RadialGradient
+import android.graphics.RectF
+import android.graphics.Shader
 import android.util.Log
 import android.view.View
 import androidx.compose.foundation.BorderStroke
@@ -62,6 +68,7 @@ import org.maplibre.android.style.layers.CircleLayer
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
+import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.geojson.Feature
 import org.maplibre.geojson.FeatureCollection
@@ -70,6 +77,8 @@ import org.maplibre.geojson.Point
 
 private const val NOW_SOURCE = "dhadak-now"
 private const val NOW_ACCURACY_LAYER = "dhadak-now-accuracy"
+private const val NOW_CONE_IMAGE = "dhadak-heading-cone"
+private const val NOW_CONE_LAYER = "dhadak-now-cone"
 private const val NOW_HALO_LAYER = "dhadak-now-halo"
 private const val NOW_LAYER = "dhadak-now-dot"
 
@@ -124,6 +133,41 @@ private fun buildRouteGeometry(points: List<SimplePoint>): Pair<FeatureCollectio
 }
 
 /**
+ * Generates an upward-pointing (0° = North) translucent heading cone anchored at the
+ * bitmap center so MapLibre's map-aligned SymbolLayer rotates it cleanly with the user dot.
+ */
+private fun createHeadingConeBitmap(colorArgb: Int): Bitmap {
+    val sizePx = 128
+    val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val cx = sizePx / 2f
+    val cy = sizePx / 2f
+    val radius = sizePx * 0.46f
+    val r = AndroidColor.red(colorArgb)
+    val g = AndroidColor.green(colorArgb)
+    val b = AndroidColor.blue(colorArgb)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        shader = RadialGradient(
+            cx,
+            cy,
+            radius,
+            intArrayOf(
+                AndroidColor.argb(140, r, g, b),
+                AndroidColor.argb(56, r, g, b),
+                AndroidColor.argb(0, r, g, b)
+            ),
+            floatArrayOf(0f, 0.55f, 1f),
+            Shader.TileMode.CLAMP
+        )
+    }
+    val rect = RectF(cx - radius, cy - radius, cx + radius, cy + radius)
+    // -90° is straight up (North); draw a 64° wide sector centered on straight up.
+    canvas.drawArc(rect, -90f - 32f, 64f, true, paint)
+    return bitmap
+}
+
+/**
  * MapLibre vector OpenStreetMap view using OpenFreeMap Positron in light mode and
  * bundled map_style_dark.json in dark mode (with local fallback when offline).
  */
@@ -146,6 +190,7 @@ fun OsmMapView(
     interactive: Boolean = true,
     tiltDegrees: Double = 0.0,
     compassBearingDegrees: Double? = null,
+    headingDegrees: Double? = null,
     bearingResetSignal: Int = 0,
     showAttributionChip: Boolean = true,
     onBearingChanged: ((Double) -> Unit)? = null,
@@ -205,6 +250,7 @@ fun OsmMapView(
     val currentCenterPoint by rememberUpdatedState(centerPoint)
     val currentFollowCenter by rememberUpdatedState(followCenter)
     val currentTiltDegrees by rememberUpdatedState(tiltDegrees)
+    val currentHeadingDegrees by rememberUpdatedState(headingDegrees)
     val currentActiveStyleUri by rememberUpdatedState(activeStyleUri)
     val currentStyleLoaded by rememberUpdatedState(styleLoaded)
     val currentOnMapLoadFailed by rememberUpdatedState { styleUri: String ->
@@ -260,6 +306,8 @@ fun OsmMapView(
     }
 
     fun isMapAlive(view: MapView = mapView): Boolean = !isMapDestroyed && !view.isDestroyed
+    fun isMapRenderingSafe(view: MapView = mapView): Boolean =
+        isMapAlive(view) && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
 
     fun updateAccuracyRadius(map: MapLibreMap, pt: SimplePoint?) {
         if (!isMapAlive() || pt == null || pt.accuracy <= 0f) return
@@ -406,6 +454,20 @@ fun OsmMapView(
                         PropertyFactory.circleStrokeWidth(1.5f)
                     )
                 )
+                val coneBitmap = createHeadingConeBitmap(primaryColorArgb)
+                style.addImage(NOW_CONE_IMAGE, coneBitmap)
+                val initialHeading = currentHeadingDegrees
+                style.addLayer(
+                    SymbolLayer(NOW_CONE_LAYER, NOW_SOURCE).withProperties(
+                        PropertyFactory.iconImage(NOW_CONE_IMAGE),
+                        PropertyFactory.iconAnchor(Property.ICON_ANCHOR_CENTER),
+                        PropertyFactory.iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
+                        PropertyFactory.iconAllowOverlap(true),
+                        PropertyFactory.iconIgnorePlacement(true),
+                        PropertyFactory.iconRotate((initialHeading ?: 0.0).toFloat()),
+                        PropertyFactory.iconOpacity(if (initialHeading != null) 1f else 0f)
+                    )
+                )
                 style.addLayer(
                     CircleLayer(NOW_HALO_LAYER, NOW_SOURCE).withProperties(
                         PropertyFactory.circleRadius(14f),
@@ -437,7 +499,7 @@ fun OsmMapView(
                 styleLoaded = true
                 showLoadError = false
                 Log.d("OsmMapView", "Style loaded: $activeStyleUri")
-                map.triggerRepaint()
+                if (isMapRenderingSafe()) map.triggerRepaint()
             }
         }
     }
@@ -474,7 +536,7 @@ fun OsmMapView(
     }
 
     LaunchedEffect(styleLoaded, fitBoundsOnData, primaryPolyline, secondaryPolyline, isMapDestroyed) {
-        if (!isMapAlive() || !styleLoaded || !fitBoundsOnData) return@LaunchedEffect
+        if (!isMapRenderingSafe() || !styleLoaded || !fitBoundsOnData) return@LaunchedEffect
         val map = libreMap ?: return@LaunchedEffect
         val dataToFit = when {
             primaryPolyline.size >= 2 -> primaryPolyline
@@ -504,7 +566,7 @@ fun OsmMapView(
                 )
             )
             updateAccuracyRadius(map, pt)
-            if (currentFollowCenter || !centeredOnce) {
+            if (isMapRenderingSafe() && (currentFollowCenter || !centeredOnce)) {
                 val isFirstSnap = !centeredOnce
                 centeredOnce = true
                 val targetLatLng = LatLng(pt.latitude, pt.longitude)
@@ -522,7 +584,7 @@ fun OsmMapView(
 
     // Explicit recenter button snap
     LaunchedEffect(recenterSignal, styleLoaded, isMapDestroyed) {
-        if (recenterSignal == 0 || !isMapAlive() || !styleLoaded) return@LaunchedEffect
+        if (recenterSignal == 0 || !isMapRenderingSafe() || !styleLoaded) return@LaunchedEffect
         val pt = currentCenterPoint ?: return@LaunchedEffect
         val map = libreMap ?: return@LaunchedEffect
         nowSource?.setGeoJson(
@@ -547,7 +609,7 @@ fun OsmMapView(
 
     // Smooth 2D/3D camera tilt transition
     LaunchedEffect(tiltDegrees, styleLoaded, isMapDestroyed) {
-        if (!isMapAlive() || !styleLoaded) return@LaunchedEffect
+        if (!isMapRenderingSafe() || !styleLoaded) return@LaunchedEffect
         val map = libreMap ?: return@LaunchedEffect
         val currentCam = map.cameraPosition
         if (kotlin.math.abs(currentCam.tilt - tiltDegrees) < 0.5) return@LaunchedEffect
@@ -561,33 +623,58 @@ fun OsmMapView(
         )
     }
 
-    // Live Heading-Up rotation synced with the device compass sensor
-    LaunchedEffect(compassBearingDegrees, styleLoaded, isMapDestroyed) {
-        val targetBearing = compassBearingDegrees ?: return@LaunchedEffect
+    // Rotate and show/hide the heading direction cone on the user location dot.
+    LaunchedEffect(headingDegrees, styleLoaded, isMapDestroyed) {
         if (!isMapAlive() || !styleLoaded) return@LaunchedEffect
         val map = libreMap ?: return@LaunchedEffect
-        val currentCam = map.cameraPosition
-        if (kotlin.math.abs(shortestAngleDelta(currentCam.bearing, targetBearing)) < 1.2) return@LaunchedEffect
-        map.moveCamera(
-            CameraUpdateFactory.newCameraPosition(
-                CameraPosition.Builder(currentCam)
-                    .bearing(targetBearing)
-                    .build()
+        val coneLayer = map.style?.getLayerAs<SymbolLayer>(NOW_CONE_LAYER) ?: return@LaunchedEffect
+        val targetHeading = headingDegrees?.takeIf { it.isFinite() }?.let(::normalizeDegrees)
+        if (targetHeading != null) {
+            coneLayer.setProperties(
+                PropertyFactory.iconRotate(targetHeading.toFloat()),
+                PropertyFactory.iconOpacity(1f)
             )
-        )
+        } else {
+            coneLayer.setProperties(PropertyFactory.iconOpacity(0f))
+        }
+    }
+
+    // Live Heading-Up rotation synced with the smoothed heading source while keeping the dot centered.
+    LaunchedEffect(compassBearingDegrees, styleLoaded, isMapDestroyed) {
+        val targetBearing = compassBearingDegrees?.takeIf { it.isFinite() }?.let(::normalizeDegrees)
+            ?: return@LaunchedEffect
+        if (!isMapRenderingSafe() || !styleLoaded) return@LaunchedEffect
+        val map = libreMap ?: return@LaunchedEffect
+        val currentCam = map.cameraPosition
+        if (kotlin.math.abs(shortestAngleDelta(currentCam.bearing, targetBearing)) < HEADING_DEADBAND_DEGREES) {
+            return@LaunchedEffect
+        }
+        val builder = CameraPosition.Builder(currentCam)
+            .bearing(targetBearing)
+        if (currentFollowCenter) {
+            currentCenterPoint?.let { pt ->
+                builder.target(LatLng(pt.latitude, pt.longitude))
+            }
+        }
+        map.moveCamera(CameraUpdateFactory.newCameraPosition(builder.build()))
     }
 
     // Smooth compass reset to North
     LaunchedEffect(bearingResetSignal, styleLoaded, isMapDestroyed) {
-        if (bearingResetSignal == 0 || !isMapAlive() || !styleLoaded) return@LaunchedEffect
+        if (bearingResetSignal == 0 || !isMapRenderingSafe() || !styleLoaded) return@LaunchedEffect
         val map = libreMap ?: return@LaunchedEffect
         val currentCam = map.cameraPosition
+        val builder = CameraPosition.Builder(currentCam)
+            .bearing(0.0)
+            .tilt(currentTiltDegrees)
+        if (currentFollowCenter) {
+            currentCenterPoint?.let { pt ->
+                builder.target(LatLng(pt.latitude, pt.longitude))
+                builder.zoom(maxOf(currentCam.zoom, defaultZoom))
+            }
+        }
         map.animateCamera(
-            CameraUpdateFactory.newCameraPosition(
-                CameraPosition.Builder(currentCam)
-                    .bearing(0.0)
-                    .build()
-            ),
+            CameraUpdateFactory.newCameraPosition(builder.build()),
             300
         )
         currentBearingCallback?.invoke(0.0)
@@ -752,8 +839,10 @@ fun OsmMapView(
                         runCatching { mapView.onStop() }
                         started = false
                     }
-                    mapView.visibility = View.GONE
+                    // Destroy MapLibre before hiding/detaching so TextureViewRenderThread drains
+                    // and releases its EGL surface while the SurfaceTexture is still valid.
                     runCatching { mapView.onDestroy() }
+                    mapView.visibility = View.GONE
                 }
             }
         }

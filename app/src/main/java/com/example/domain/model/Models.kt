@@ -51,7 +51,8 @@ data class SimplePoint(
     val timestampMs: Long = 0L,
     val accuracy: Float = 0f,
     val speedMps: Double = 0.0,
-    val isPausedSegment: Boolean = false
+    val isPausedSegment: Boolean = false,
+    val bearingDegrees: Float? = null
 )
 
 enum class TrackingStatus {

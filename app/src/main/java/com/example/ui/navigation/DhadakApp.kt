@@ -1,6 +1,7 @@
 package com.example.ui.navigation
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -140,14 +141,22 @@ fun DhadakApp(viewModel: MainViewModel) {
             bottomBar = {
                 AnimatedVisibility(
                     visible = showNavChrome && !useRail,
-                    enter = slideInVertically(
-                        initialOffsetY = { it },
-                        animationSpec = tween(170, easing = FastOutSlowInEasing)
-                    ) + fadeIn(tween(140, easing = FastOutSlowInEasing)),
-                    exit = slideOutVertically(
-                        targetOffsetY = { it },
-                        animationSpec = tween(130, easing = FastOutSlowInEasing)
-                    ) + fadeOut(tween(110))
+                    enter = if (currentRoute == DhadakRoutes.RECORD) {
+                        EnterTransition.None
+                    } else {
+                        slideInVertically(
+                            initialOffsetY = { it },
+                            animationSpec = tween(170, easing = FastOutSlowInEasing)
+                        ) + fadeIn(tween(140, easing = FastOutSlowInEasing))
+                    },
+                    exit = if (currentRoute == DhadakRoutes.RECORD) {
+                        ExitTransition.None
+                    } else {
+                        slideOutVertically(
+                            targetOffsetY = { it },
+                            animationSpec = tween(130, easing = FastOutSlowInEasing)
+                        ) + fadeOut(tween(110))
+                    }
                 ) {
                     NavigationBar {
                         primaryTabs.forEach { tab ->

@@ -15,6 +15,9 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import com.example.DhadakApplication
 import com.example.data.db.ActiveSessionEntity
 import com.example.data.db.ActiveTrackPointEntity
@@ -27,6 +30,7 @@ import com.example.domain.model.TrackingStatus
 import com.example.domain.util.AutoResumeDetector
 import com.example.domain.util.Formatters
 import com.example.domain.util.GeoMath
+import com.example.domain.util.OffRouteDetector
 import com.example.domain.util.StationaryTracker
 import com.example.domain.util.WorkoutAnalyzer
 import kotlinx.coroutines.CoroutineScope
@@ -70,6 +74,12 @@ class TrackingService : Service(), LocationListener {
         minDisplacementMeters = 12.0,
         sustainedMillis = 3_000L
     )
+    private val offRouteDetector = OffRouteDetector(
+        baseThresholdMeters = 40.0,
+        sustainedMillis = 10_000L,
+        returnHysteresisMeters = 10.0,
+        goodAccuracyCutoffMeters = 15f
+    )
 
     private var lastTickElapsedMs = 0L
     private var lastCueDistanceMeters = 0.0
@@ -102,6 +112,9 @@ class TrackingService : Service(), LocationListener {
             prefsJob = serviceScope.launch {
                 app.container.preferencesRepository.preferences.collect { prefs ->
                     currentPrefs = prefs
+                    if (!prefs.offRouteAlertsEnabled) {
+                        offRouteDetector.reset()
+                    }
                 }
             }
         }
@@ -158,6 +171,7 @@ class TrackingService : Service(), LocationListener {
         followRouteProgressIdx = 0
         stationaryTracker.reset()
         autoResumeDetector.reset()
+        offRouteDetector.reset()
         lastTickElapsedMs = nowElapsed
         lastCueDistanceMeters = 0.0
         lastBandCueText = ""
@@ -229,6 +243,7 @@ class TrackingService : Service(), LocationListener {
         pauseAnchorLongitude = anchor?.longitude
         autoResumeDetector.reset()
         stationaryTracker.markBreakOpenManually()
+        offRouteDetector.onPaused()
 
         val addedBreak = if (anchor != null && collectedPoints.lastOrNull()?.isPausedSegment != true) {
             val breakPt = anchor.copy(isPausedSegment = true, timestampMs = nowWall)
@@ -286,6 +301,7 @@ class TrackingService : Service(), LocationListener {
         releaseWakeLock()
         stationaryTracker.reset()
         autoResumeDetector.reset()
+        offRouteDetector.reset()
         val snapshotBeforeIdle = _trackingState.value
         if (isPersistingSession && snapshotBeforeIdle.status != TrackingStatus.IDLE) {
             flushPersistBatch(force = true, overrideStatus = TrackingStatus.PAUSED)
@@ -455,6 +471,7 @@ class TrackingService : Service(), LocationListener {
                     if (currentPrefs.bandAlertsEnabled) {
                         notificationHelper.postSmartBandAlert("Dhadak · Auto-Paused", "Stopped moving — break marker dropped")
                     }
+                    offRouteDetector.onPaused()
                 }
                 StationaryTracker.Event.BreakEnded -> {
                     openAutoBreakStartedElapsedMs?.let { started ->
@@ -500,13 +517,17 @@ class TrackingService : Service(), LocationListener {
                 if (_trackingState.value.currentSpeedMps != 0.0 && inferredSpeed < 0.45) {
                     _trackingState.update { it.copy(currentSpeedMps = 0.0) }
                 }
+                evaluateOffRoute(if (location.hasAccuracy()) accuracy else null, nowElapsed)
                 return
             }
         }
 
         // Minimum step gate even when moving to prevent micro-zigzag inflation.
         val minStepMeters = if (hasReliableMotion) 3.0 else 4.0
-        if (prevLoc != null && distDelta < minStepMeters) return
+        if (prevLoc != null && distDelta < minStepMeters) {
+            evaluateOffRoute(if (location.hasAccuracy()) accuracy else null, nowElapsed)
+            return
+        }
 
         // Speed-based teleport rejection (tuned per sport to reject indoor/network jumps
         // while keeping sprints and fast cycling descents intact).
@@ -556,6 +577,7 @@ class TrackingService : Service(), LocationListener {
                 distanceToRouteMeters = cueTriple?.second
             )
         }
+        evaluateOffRoute(if (location.hasAccuracy()) accuracy else null, nowElapsed)
         if (pendingPersistPoints.size >= PERSIST_POINT_BATCH_SIZE) {
             flushPersistBatch(force = false)
         }
@@ -594,6 +616,54 @@ class TrackingService : Service(), LocationListener {
         val displacement = GeoMath.haversineMeters(anchorLat, anchorLon, location.latitude, location.longitude)
         if (autoResumeDetector.onSample(speedMps, displacement, atMillis)) {
             resumeWorkout(autoResumed = true)
+        }
+    }
+
+    private fun evaluateOffRoute(gpsAccuracyMeters: Float?, nowElapsedMs: Long) {
+        val state = _trackingState.value
+        if (state.followRoutePoints.size < 3) return
+        val event = offRouteDetector.onSample(
+            distanceToRouteMeters = state.distanceToRouteMeters,
+            gpsAccuracyMeters = gpsAccuracyMeters,
+            atMillis = nowElapsedMs,
+            enabled = currentPrefs.offRouteAlertsEnabled,
+            isPaused = state.status != TrackingStatus.RECORDING
+        )
+        when (event) {
+            is OffRouteDetector.Event.OffRoute -> {
+                val distMeters = event.distanceMeters.toInt()
+                vibratePattern(longArrayOf(0L, 250L, 120L, 250L))
+                voiceCueEngine.speak("Off route. $distMeters meters from route.", urgent = true)
+                if (currentPrefs.bandAlertsEnabled) {
+                    notificationHelper.postSmartBandAlert("Off Route", "$distMeters m from route")
+                }
+            }
+            is OffRouteDetector.Event.BackOnRoute -> {
+                vibratePattern(longArrayOf(0L, 200L))
+                voiceCueEngine.speak("Back on route.", urgent = true)
+                if (currentPrefs.bandAlertsEnabled) {
+                    notificationHelper.postSmartBandAlert("Back on Route", "Resuming route guidance")
+                }
+            }
+            OffRouteDetector.Event.None -> Unit
+        }
+    }
+
+    private fun vibratePattern(pattern: LongArray) {
+        runCatching {
+            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                getSystemService(VibratorManager::class.java)?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            }
+            if (vibrator?.hasVibrator() != true) return@runCatching
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1))
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(pattern, -1)
+            }
         }
     }
 

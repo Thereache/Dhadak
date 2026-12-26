@@ -524,6 +524,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         prefsRepo.updateVoiceCues(enabled, intervalKm)
     }
     fun setBandAlerts(enabled: Boolean) = viewModelScope.launch { prefsRepo.updateBandAlerts(enabled) }
+    fun setOffRouteAlerts(enabled: Boolean) = viewModelScope.launch { prefsRepo.updateOffRouteAlerts(enabled) }
     fun setMinGpsAccuracy(meters: Float) = viewModelScope.launch { prefsRepo.updateMinGpsAccuracy(meters) }
     fun setWeeklyGoals(distanceKm: Double, timeMinutes: Double) = viewModelScope.launch {
         prefsRepo.updateWeeklyGoals(distanceKm, timeMinutes)

@@ -39,6 +39,8 @@
     <string name="scheduled_backup_failed_format">Last backup: Failed · %1$s (%2$s)</string>
     <string name="last_successful_backup_never">Last successful backup: Never</string>
     <string name="last_successful_backup_format">Last successful backup: %1$s</string>
+    <string name="off_route_alerts_title">Off-Route Alerts</string>
+    <string name="off_route_alerts_subtitle">Vibrates and speaks after 10 s over 40 m off route</string>
     <string name="loading_workouts">Loading workouts…</string>
     <string name="loading_routes">Loading saved routes…</string>
     <string name="loading_offline_areas">Loading offline areas…</string>

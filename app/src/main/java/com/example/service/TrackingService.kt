@@ -21,6 +21,7 @@ import android.os.VibratorManager
 import com.example.DhadakApplication
 import com.example.data.db.ActiveSessionEntity
 import com.example.data.db.ActiveTrackPointEntity
+import com.example.data.logging.LocalErrorLogger
 import com.example.data.prefs.UnitSystem
 import com.example.data.prefs.UserPreferences
 import com.example.domain.model.LiveTrackingState
@@ -96,7 +97,8 @@ class TrackingService : Service(), LocationListener {
     private var openAutoBreakStartedElapsedMs: Long? = null
     private var autoBreakClosedMillis = 0L
     private val collectedPoints = ArrayList<SimplePoint>()
-    private val pendingPersistPoints = ArrayList<ActiveTrackPointEntity>()
+    private val elevationTracker = IncrementalElevationTracker(thresholdMeters = 2.0)
+    private var sessionPersistBuffer = PersistBatchBuffer()
     private var nextPersistSeqIndex = 0
     private var lastPersistWallMs = 0L
     private var isPersistingSession = false
@@ -154,7 +156,8 @@ class TrackingService : Service(), LocationListener {
         val nowElapsed = SystemClock.elapsedRealtime()
         runCatching { locationManager.removeUpdates(this) }
         collectedPoints.clear()
-        pendingPersistPoints.clear()
+        elevationTracker.reset()
+        sessionPersistBuffer = PersistBatchBuffer()
         nextPersistSeqIndex = 0
         lastPersistWallMs = nowWall
         isPersistingSession = true
@@ -248,6 +251,7 @@ class TrackingService : Service(), LocationListener {
         val addedBreak = if (anchor != null && collectedPoints.lastOrNull()?.isPausedSegment != true) {
             val breakPt = anchor.copy(isPausedSegment = true, timestampMs = nowWall)
             collectedPoints.add(breakPt)
+            elevationTracker.addElevation(breakPt.elevation)
             queuePointForPersist(breakPt)
             1
         } else 0
@@ -302,6 +306,7 @@ class TrackingService : Service(), LocationListener {
         stationaryTracker.reset()
         autoResumeDetector.reset()
         offRouteDetector.reset()
+        elevationTracker.reset()
         val snapshotBeforeIdle = _trackingState.value
         if (isPersistingSession && snapshotBeforeIdle.status != TrackingStatus.IDLE) {
             flushPersistBatch(force = true, overrideStatus = TrackingStatus.PAUSED)
@@ -456,6 +461,7 @@ class TrackingService : Service(), LocationListener {
                         isPausedSegment = true
                     )
                     collectedPoints.add(breakPt)
+                    elevationTracker.addElevation(breakPt.elevation)
                     queuePointForPersist(breakPt)
                     _trackingState.update {
                         it.copy(
@@ -554,7 +560,7 @@ class TrackingService : Service(), LocationListener {
         lastAcceptedPointAtMillis = atMillis
 
         val newDistance = _trackingState.value.distanceMeters + distDelta
-        val (gain, loss) = GeoMath.computeElevationStats(collectedPoints)
+        val (gain, loss) = elevationTracker.addElevation(point.elevation)
 
         // Route turn cue calculation with monotonic progress index
         val cueTriple = if (_trackingState.value.followRoutePoints.size >= 3) {
@@ -578,7 +584,7 @@ class TrackingService : Service(), LocationListener {
             )
         }
         evaluateOffRoute(if (location.hasAccuracy()) accuracy else null, nowElapsed)
-        if (pendingPersistPoints.size >= PERSIST_POINT_BATCH_SIZE) {
+        if (sessionPersistBuffer.unsentCount() >= PERSIST_POINT_BATCH_SIZE) {
             flushPersistBatch(force = false)
         }
 
@@ -712,7 +718,7 @@ class TrackingService : Service(), LocationListener {
     }
 
     private fun queuePointForPersist(point: SimplePoint) {
-        pendingPersistPoints.add(
+        sessionPersistBuffer.enqueue(
             ActiveTrackPointEntity(
                 sessionId = ACTIVE_SESSION_ID,
                 seqIndex = nextPersistSeqIndex++,
@@ -760,6 +766,12 @@ class TrackingService : Service(), LocationListener {
             persistMutex.withLock {
                 if (activeSessionGeneration.get() == generation) {
                     runCatching { repo.startNewActiveSession(session) }
+                        .onFailure { err ->
+                            LocalErrorLogger.error(
+                                tag = "TrackingPersist",
+                                message = "Failed to start active session (status=${session.statusCode}, error=${err::class.java.simpleName})"
+                            )
+                        }
                 }
             }
         }
@@ -770,22 +782,27 @@ class TrackingService : Service(), LocationListener {
         val state = _trackingState.value
         if (state.status == TrackingStatus.IDLE && overrideStatus == null) return
         val nowWall = System.currentTimeMillis()
-        if (!force && pendingPersistPoints.isEmpty() && (nowWall - lastPersistWallMs) < PERSIST_INTERVAL_MS) {
+        val buffer = sessionPersistBuffer
+        val shouldRetryByInterval = (nowWall - lastPersistWallMs) >= PERSIST_INTERVAL_MS
+        if (!force && buffer.unsentCount() < PERSIST_POINT_BATCH_SIZE && !shouldRetryByInterval) {
             return
         }
         val repo = (application as? DhadakApplication)?.container?.repository ?: return
-        val batch = if (pendingPersistPoints.isNotEmpty()) {
-            ArrayList(pendingPersistPoints).also { pendingPersistPoints.clear() }
-        } else {
-            emptyList()
-        }
         val session = snapshotSession(state, nowWall, overrideStatus)
         val generation = activeSessionGeneration.get()
         lastPersistWallMs = nowWall
         ioPersistScope.launch {
             persistMutex.withLock {
                 if (activeSessionGeneration.get() == generation) {
-                    runCatching { repo.saveActiveSessionBatch(session, batch) }
+                    buffer.flush(
+                        persist = { batch -> repo.saveActiveSessionBatch(session, batch) },
+                        onFailure = { batch, err ->
+                            LocalErrorLogger.error(
+                                tag = "TrackingPersist",
+                                message = formatPersistFailureMessage(session.statusCode, batch, err)
+                            )
+                        }
+                    )
                 }
             }
         }
@@ -930,5 +947,110 @@ class TrackingService : Service(), LocationListener {
         fun stop(context: Context) {
             context.startService(Intent(context, TrackingService::class.java).apply { action = ACTION_STOP })
         }
+
+        internal fun formatPersistFailureMessage(
+            statusCode: String,
+            batch: List<ActiveTrackPointEntity>,
+            error: Throwable
+        ): String {
+            val range = if (batch.isEmpty()) {
+                "none"
+            } else {
+                "${batch.first().seqIndex}..${batch.last().seqIndex}"
+            }
+            val cause = error.cause?.javaClass?.simpleName?.let { ", cause=$it" }.orEmpty()
+            return "Failed to save active session batch (status=$statusCode, points=${batch.size}, seq=$range, error=${error::class.java.simpleName}$cause)"
+        }
+    }
+}
+
+/**
+ * Thread-safe, ordered buffer of uncommitted active-session track points keyed by [ActiveTrackPointEntity.seqIndex].
+ * Failed flushes keep their points so the next flush retries them in order without duplicates.
+ */
+internal class PersistBatchBuffer {
+    private val lock = Any()
+    private val pendingBySeq = java.util.TreeMap<Int, ActiveTrackPointEntity>()
+    private var unsentSinceFlush = 0
+
+    fun enqueue(point: ActiveTrackPointEntity) = synchronized(lock) {
+        if (pendingBySeq.putIfAbsent(point.seqIndex, point) == null) {
+            unsentSinceFlush++
+        }
+    }
+
+    fun hasPending(): Boolean = synchronized(lock) {
+        pendingBySeq.isNotEmpty()
+    }
+
+    fun unsentCount(): Int = synchronized(lock) {
+        unsentSinceFlush
+    }
+
+    suspend fun flush(
+        persist: suspend (List<ActiveTrackPointEntity>) -> Unit,
+        onFailure: (List<ActiveTrackPointEntity>, Throwable) -> Unit = { _, _ -> }
+    ): Boolean {
+        val batch = synchronized(lock) {
+            unsentSinceFlush = 0
+            ArrayList(pendingBySeq.values)
+        }
+        return try {
+            persist(batch)
+            synchronized(lock) {
+                for (p in batch) {
+                    pendingBySeq.remove(p.seqIndex)
+                }
+            }
+            true
+        } catch (err: kotlinx.coroutines.CancellationException) {
+            throw err
+        } catch (err: Throwable) {
+            onFailure(batch, err)
+            false
+        }
+    }
+
+    fun clear() = synchronized(lock) {
+        pendingBySeq.clear()
+        unsentSinceFlush = 0
+    }
+}
+
+/**
+ * O(1) incremental elevation gain/loss tracker matching [GeoMath.computeElevationStats].
+ */
+internal class IncrementalElevationTracker(
+    private val thresholdMeters: Double = 2.0
+) {
+    private var anchorElevationMeters: Double? = null
+
+    var gainMeters: Double = 0.0
+        private set
+
+    var lossMeters: Double = 0.0
+        private set
+
+    fun addElevation(elevationMeters: Double): Pair<Double, Double> {
+        val anchor = anchorElevationMeters
+        if (anchor == null) {
+            anchorElevationMeters = elevationMeters
+            return 0.0 to 0.0
+        }
+        val delta = elevationMeters - anchor
+        if (delta >= thresholdMeters) {
+            gainMeters += delta
+            anchorElevationMeters = elevationMeters
+        } else if (delta <= -thresholdMeters) {
+            lossMeters += -delta
+            anchorElevationMeters = elevationMeters
+        }
+        return gainMeters to lossMeters
+    }
+
+    fun reset() {
+        anchorElevationMeters = null
+        gainMeters = 0.0
+        lossMeters = 0.0
     }
 }

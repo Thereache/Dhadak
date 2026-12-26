@@ -172,3 +172,48 @@ data class OfflineMapRegionEntity(
     val status: String,
     val createdAtMs: Long
 )
+
+@Entity(tableName = "active_sessions")
+data class ActiveSessionEntity(
+    @PrimaryKey val id: Long = 1L,
+    val sportCode: String,
+    val gearId: Long? = null,
+    val followRouteId: Long? = null,
+    val followRouteName: String? = null,
+    val startTimeMs: Long,
+    val lastUpdatedAtMs: Long,
+    val elapsedMillis: Long,
+    val movingMillis: Long,
+    val autoBreakMillis: Long,
+    val breakCount: Int,
+    val distanceMeters: Double,
+    val elevationGainMeters: Double,
+    val elevationLossMeters: Double,
+    val maxSpeedMps: Double,
+    val statusCode: String
+)
+
+@Entity(
+    tableName = "active_track_points",
+    foreignKeys = [
+        ForeignKey(
+            entity = ActiveSessionEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["sessionId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index("sessionId")]
+)
+data class ActiveTrackPointEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val sessionId: Long = 1L,
+    val seqIndex: Int,
+    val latitude: Double,
+    val longitude: Double,
+    val elevation: Double,
+    val timestampMs: Long,
+    val accuracy: Float,
+    val speedMps: Double,
+    val isPausedSegment: Boolean = false
+)

@@ -16,6 +16,8 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import com.example.DhadakApplication
+import com.example.data.db.ActiveSessionEntity
+import com.example.data.db.ActiveTrackPointEntity
 import com.example.data.prefs.UnitSystem
 import com.example.data.prefs.UserPreferences
 import com.example.domain.model.LiveTrackingState
@@ -38,6 +40,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Foreground GPS tracking service:
@@ -82,6 +86,10 @@ class TrackingService : Service(), LocationListener {
     private var openAutoBreakStartedElapsedMs: Long? = null
     private var autoBreakClosedMillis = 0L
     private val collectedPoints = ArrayList<SimplePoint>()
+    private val pendingPersistPoints = ArrayList<ActiveTrackPointEntity>()
+    private var nextPersistSeqIndex = 0
+    private var lastPersistWallMs = 0L
+    private var isPersistingSession = false
 
     override fun onCreate() {
         super.onCreate()
@@ -133,6 +141,10 @@ class TrackingService : Service(), LocationListener {
         val nowElapsed = SystemClock.elapsedRealtime()
         runCatching { locationManager.removeUpdates(this) }
         collectedPoints.clear()
+        pendingPersistPoints.clear()
+        nextPersistSeqIndex = 0
+        lastPersistWallMs = nowWall
+        isPersistingSession = true
         lastAcceptedLocation = null
         lastAcceptedPointAtMillis = 0L
         lastStrongGpsFixTimeMillis = 0L
@@ -174,6 +186,7 @@ class TrackingService : Service(), LocationListener {
             lastPoint = initialPoint
         )
         _trackingState.value = initialState
+        enqueueSessionStart(snapshotSession(initialState, nowWall))
 
         val notification = notificationHelper.buildTrackingNotification(initialState, currentPrefs.unitSystem)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -216,7 +229,9 @@ class TrackingService : Service(), LocationListener {
         stationaryTracker.markBreakOpenManually()
 
         val addedBreak = if (anchor != null && collectedPoints.lastOrNull()?.isPausedSegment != true) {
-            collectedPoints.add(anchor.copy(isPausedSegment = true, timestampMs = nowWall))
+            val breakPt = anchor.copy(isPausedSegment = true, timestampMs = nowWall)
+            collectedPoints.add(breakPt)
+            queuePointForPersist(breakPt)
             1
         } else 0
 
@@ -229,6 +244,7 @@ class TrackingService : Service(), LocationListener {
                 trackPoints = collectedPoints.toList()
             )
         }
+        flushPersistBatch(force = true)
         notificationHelper.updateTrackingNotification(_trackingState.value, currentPrefs.unitSystem)
         if (currentPrefs.voiceCuesEnabled) voiceCueEngine.speak("Workout paused.", urgent = true)
     }
@@ -252,6 +268,7 @@ class TrackingService : Service(), LocationListener {
                 autoBreakMillis = autoBreakClosedMillis
             )
         }
+        flushPersistBatch(force = true)
         notificationHelper.updateTrackingNotification(_trackingState.value, currentPrefs.unitSystem)
         if (currentPrefs.voiceCuesEnabled) {
             voiceCueEngine.speak(
@@ -267,6 +284,11 @@ class TrackingService : Service(), LocationListener {
         releaseWakeLock()
         stationaryTracker.reset()
         autoResumeDetector.reset()
+        val snapshotBeforeIdle = _trackingState.value
+        if (isPersistingSession && snapshotBeforeIdle.status != TrackingStatus.IDLE) {
+            flushPersistBatch(force = true, overrideStatus = TrackingStatus.PAUSED)
+            isPersistingSession = false
+        }
         _trackingState.update {
             it.copy(status = TrackingStatus.IDLE, currentSpeedMps = 0.0, trackPoints = collectedPoints.toList())
         }
@@ -301,6 +323,9 @@ class TrackingService : Service(), LocationListener {
                 tickCount++
                 if (tickCount % 3 == 0 && _trackingState.value.status != TrackingStatus.IDLE) {
                     notificationHelper.updateTrackingNotification(_trackingState.value, currentPrefs.unitSystem)
+                }
+                if (tickCount % 10 == 0 && _trackingState.value.status != TrackingStatus.IDLE) {
+                    flushPersistBatch(force = false)
                 }
             }
         }
@@ -403,17 +428,17 @@ class TrackingService : Service(), LocationListener {
             when (stationaryTracker.onSpeed(inferredSpeed, nowElapsed)) {
                 StationaryTracker.Event.BreakStarted -> {
                     openAutoBreakStartedElapsedMs = stationaryTracker.stationarySinceMillis ?: nowElapsed
-                    collectedPoints.add(
-                        SimplePoint(
-                            latitude = location.latitude,
-                            longitude = location.longitude,
-                            elevation = if (location.hasAltitude()) location.altitude else (collectedPoints.lastOrNull()?.elevation ?: 0.0),
-                            timestampMs = atMillis,
-                            accuracy = accuracy,
-                            speedMps = 0.0,
-                            isPausedSegment = true
-                        )
+                    val breakPt = SimplePoint(
+                        latitude = location.latitude,
+                        longitude = location.longitude,
+                        elevation = if (location.hasAltitude()) location.altitude else (collectedPoints.lastOrNull()?.elevation ?: 0.0),
+                        timestampMs = atMillis,
+                        accuracy = accuracy,
+                        speedMps = 0.0,
+                        isPausedSegment = true
                     )
+                    collectedPoints.add(breakPt)
+                    queuePointForPersist(breakPt)
                     _trackingState.update {
                         it.copy(
                             status = TrackingStatus.AUTO_PAUSED,
@@ -422,6 +447,7 @@ class TrackingService : Service(), LocationListener {
                             trackPoints = collectedPoints.toList()
                         )
                     }
+                    flushPersistBatch(force = true)
                     notificationHelper.updateTrackingNotification(_trackingState.value, currentPrefs.unitSystem)
                     if (currentPrefs.voiceCuesEnabled) voiceCueEngine.speak("Auto paused.", urgent = true)
                     if (currentPrefs.bandAlertsEnabled) {
@@ -499,6 +525,7 @@ class TrackingService : Service(), LocationListener {
             speedMps = inferredSpeed
         )
         collectedPoints.add(point)
+        queuePointForPersist(point)
         lastAcceptedLocation = location
         lastAcceptedPointAtMillis = atMillis
 
@@ -525,6 +552,9 @@ class TrackingService : Service(), LocationListener {
                 nextCueText = cueTriple?.first,
                 distanceToRouteMeters = cueTriple?.second
             )
+        }
+        if (pendingPersistPoints.size >= PERSIST_POINT_BATCH_SIZE) {
+            flushPersistBatch(force = false)
         }
 
         // Smart-band turn/waypoint alert when cue meaningfully changes
@@ -608,7 +638,93 @@ class TrackingService : Service(), LocationListener {
         wakeLock = null
     }
 
+    private fun queuePointForPersist(point: SimplePoint) {
+        pendingPersistPoints.add(
+            ActiveTrackPointEntity(
+                sessionId = ACTIVE_SESSION_ID,
+                seqIndex = nextPersistSeqIndex++,
+                latitude = point.latitude,
+                longitude = point.longitude,
+                elevation = point.elevation,
+                timestampMs = point.timestampMs,
+                accuracy = point.accuracy,
+                speedMps = point.speedMps,
+                isPausedSegment = point.isPausedSegment
+            )
+        )
+    }
+
+    private fun snapshotSession(
+        state: LiveTrackingState,
+        nowWall: Long,
+        overrideStatus: TrackingStatus? = null
+    ): ActiveSessionEntity {
+        val status = overrideStatus ?: state.status
+        return ActiveSessionEntity(
+            id = ACTIVE_SESSION_ID,
+            sportCode = state.sport.code,
+            gearId = state.gearId,
+            followRouteId = state.followRouteId,
+            followRouteName = state.followRouteName,
+            startTimeMs = if (state.startTimeMs > 0L) state.startTimeMs else nowWall,
+            lastUpdatedAtMs = nowWall,
+            elapsedMillis = state.elapsedMillis,
+            movingMillis = state.movingMillis,
+            autoBreakMillis = state.autoBreakMillis,
+            breakCount = state.breakCount,
+            distanceMeters = state.distanceMeters,
+            elevationGainMeters = state.elevationGainMeters,
+            elevationLossMeters = state.elevationLossMeters,
+            maxSpeedMps = state.maxSpeedMps,
+            statusCode = status.name
+        )
+    }
+
+    private fun enqueueSessionStart(session: ActiveSessionEntity) {
+        val repo = (application as? DhadakApplication)?.container?.repository ?: return
+        val generation = activeSessionGeneration.incrementAndGet()
+        ioPersistScope.launch {
+            persistMutex.withLock {
+                if (activeSessionGeneration.get() == generation) {
+                    runCatching { repo.startNewActiveSession(session) }
+                }
+            }
+        }
+    }
+
+    private fun flushPersistBatch(force: Boolean, overrideStatus: TrackingStatus? = null) {
+        if (!isPersistingSession) return
+        val state = _trackingState.value
+        if (state.status == TrackingStatus.IDLE && overrideStatus == null) return
+        val nowWall = System.currentTimeMillis()
+        if (!force && pendingPersistPoints.isEmpty() && (nowWall - lastPersistWallMs) < PERSIST_INTERVAL_MS) {
+            return
+        }
+        val repo = (application as? DhadakApplication)?.container?.repository ?: return
+        val batch = if (pendingPersistPoints.isNotEmpty()) {
+            ArrayList(pendingPersistPoints).also { pendingPersistPoints.clear() }
+        } else {
+            emptyList()
+        }
+        val session = snapshotSession(state, nowWall, overrideStatus)
+        val generation = activeSessionGeneration.get()
+        lastPersistWallMs = nowWall
+        ioPersistScope.launch {
+            persistMutex.withLock {
+                if (activeSessionGeneration.get() == generation) {
+                    runCatching { repo.saveActiveSessionBatch(session, batch) }
+                }
+            }
+        }
+    }
+
     override fun onDestroy() {
+        // Best-effort flush of any buffered points; never delete the Room session here so
+        // unexpected service termination can be recovered on next launch.
+        if (isPersistingSession && _trackingState.value.status != TrackingStatus.IDLE) {
+            flushPersistBatch(force = true, overrideStatus = TrackingStatus.PAUSED)
+            isPersistingSession = false
+        }
         timerJob?.cancel()
         prefsJob?.cancel()
         serviceScope.cancel()
@@ -632,8 +748,27 @@ class TrackingService : Service(), LocationListener {
         const val EXTRA_ROUTE_NAME = "extra_route_name"
         const val EXTRA_ROUTE_JSON = "extra_route_json"
 
+        private const val ACTIVE_SESSION_ID = 1L
+        private const val PERSIST_POINT_BATCH_SIZE = 5
+        private const val PERSIST_INTERVAL_MS = 10_000L
+
+        private val ioPersistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        private val persistMutex = Mutex()
+        private val activeSessionGeneration = java.util.concurrent.atomic.AtomicLong(0L)
+
         private val _trackingState = MutableStateFlow(LiveTrackingState())
         val trackingState: StateFlow<LiveTrackingState> = _trackingState.asStateFlow()
+
+        /**
+         * Invalidates any queued background persist batch and waits for in-flight writes
+         * to finish before clearing the Room active_sessions table.
+         */
+        suspend fun <T> clearPersistedSessionSafely(block: suspend () -> T): T {
+            activeSessionGeneration.incrementAndGet()
+            return persistMutex.withLock {
+                block()
+            }
+        }
 
         fun resetState() {
             _trackingState.value = LiveTrackingState()

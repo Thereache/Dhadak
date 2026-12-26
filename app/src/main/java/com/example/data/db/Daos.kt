@@ -190,3 +190,24 @@ interface OfflineMapDao {
     @Query("DELETE FROM offline_map_regions WHERE id = :id")
     suspend fun deleteById(id: Long)
 }
+
+@Dao
+interface ActiveSessionDao {
+    @Query("SELECT * FROM active_sessions WHERE id = 1 LIMIT 1")
+    fun observeSession(): Flow<ActiveSessionEntity?>
+
+    @Query("SELECT * FROM active_sessions WHERE id = 1 LIMIT 1")
+    suspend fun getSession(): ActiveSessionEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSession(session: ActiveSessionEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPoints(points: List<ActiveTrackPointEntity>)
+
+    @Query("SELECT * FROM active_track_points WHERE sessionId = :sessionId ORDER BY seqIndex ASC")
+    suspend fun getPoints(sessionId: Long = 1L): List<ActiveTrackPointEntity>
+
+    @Query("DELETE FROM active_sessions")
+    suspend fun deleteAll()
+}

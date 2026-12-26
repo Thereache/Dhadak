@@ -29,8 +29,11 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.RadioButtonChecked
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
@@ -58,7 +61,11 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import androidx.compose.ui.res.stringResource
+import com.example.R
+import com.example.domain.model.SportType
 import com.example.domain.model.TrackingStatus
+import com.example.domain.util.Formatters
 import com.example.ui.screens.ActivityDetailScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.MapsScreen
@@ -101,6 +108,8 @@ fun DhadakApp(viewModel: MainViewModel) {
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
     val liveState by viewModel.liveTrackingState.collectAsStateWithLifecycle()
+    val prefs by viewModel.preferences.collectAsStateWithLifecycle()
+    val recoverableWorkout by viewModel.recoverableWorkout.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var mapsInitialTab by remember { mutableIntStateOf(0) }
 
@@ -282,5 +291,50 @@ fun DhadakApp(viewModel: MainViewModel) {
                 }
             }
         }
+    }
+
+    val pendingRecovery = recoverableWorkout
+    if (pendingRecovery != null && liveState.status == TrackingStatus.IDLE) {
+        val s = pendingRecovery.session
+        val sport = SportType.fromCode(s.sportCode)
+        val distanceText = Formatters.formatDistance(s.distanceMeters, prefs.unitSystem)
+        val durationText = Formatters.formatDuration(s.elapsedMillis)
+        val dateText = Formatters.formatShortDate(s.startTimeMs)
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text(stringResource(R.string.recover_workout_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.recover_workout_message,
+                        sport.label.lowercase(),
+                        dateText,
+                        distanceText,
+                        durationText,
+                        pendingRecovery.points.size
+                    )
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.recoverUnfinishedWorkout { savedId ->
+                            navController.navigate(DhadakRoutes.activityDetail(savedId))
+                        }
+                    },
+                    modifier = Modifier.testTag("recover_workout_button")
+                ) {
+                    Text(stringResource(R.string.recover_workout_action))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { viewModel.discardUnfinishedWorkout() },
+                    modifier = Modifier.testTag("discard_unfinished_workout_button")
+                ) {
+                    Text(stringResource(R.string.discard_workout_action))
+                }
+            }
+        )
     }
 }

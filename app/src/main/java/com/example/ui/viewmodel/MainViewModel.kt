@@ -28,6 +28,7 @@ import com.example.domain.model.LiveTrackingState
 import com.example.domain.model.ProgressSnapshot
 import com.example.domain.model.SimplePoint
 import com.example.domain.model.SportType
+import com.example.data.repository.RecoverableWorkout
 import com.example.domain.util.GeoMath
 import com.example.domain.util.WorkoutAnalyzer
 import com.example.service.TrackingService
@@ -97,11 +98,47 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     private val _cacheSizeBytes = MutableStateFlow(0L)
     val cacheSizeBytes: StateFlow<Long> = _cacheSizeBytes.asStateFlow()
 
+    private val _recoverableWorkout = MutableStateFlow<RecoverableWorkout?>(null)
+    val recoverableWorkout: StateFlow<RecoverableWorkout?> = _recoverableWorkout.asStateFlow()
+
     private val _uiMessages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val uiMessages: SharedFlow<String> = _uiMessages.asSharedFlow()
 
     init {
         refreshCacheSize()
+        checkForRecoverableWorkout()
+    }
+
+    private fun checkForRecoverableWorkout() {
+        viewModelScope.launch {
+            if (TrackingService.trackingState.value.status != com.example.domain.model.TrackingStatus.IDLE) return@launch
+            val pending = repo.getRecoverableWorkout()
+            if (pending != null && TrackingService.trackingState.value.status == com.example.domain.model.TrackingStatus.IDLE) {
+                _recoverableWorkout.value = pending
+            }
+        }
+    }
+
+    fun recoverUnfinishedWorkout(onRecovered: (Long) -> Unit) {
+        val target = _recoverableWorkout.value ?: return
+        viewModelScope.launch {
+            val savedId = TrackingService.clearPersistedSessionSafely {
+                repo.recoverWorkout(target)
+            }
+            _recoverableWorkout.value = null
+            emitMessage("Workout recovered.")
+            onRecovered(savedId)
+        }
+    }
+
+    fun discardUnfinishedWorkout() {
+        _recoverableWorkout.value = null
+        viewModelScope.launch {
+            TrackingService.clearPersistedSessionSafely {
+                repo.clearActiveSession()
+            }
+            emitMessage("Unfinished workout discarded.")
+        }
     }
 
     fun emitMessage(message: String) {
@@ -152,6 +189,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         TrackingService.stop(context)
         viewModelScope.launch {
             if (snapshot.trackPoints.size < 2 && snapshot.distanceMeters < 10.0) {
+                TrackingService.clearPersistedSessionSafely { repo.clearActiveSession() }
                 TrackingService.resetState()
                 emitMessage("Workout too short to save.")
                 return@launch
@@ -176,6 +214,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                     listOfNotNull(snapshot.lastPoint)
                 }
             )
+            TrackingService.clearPersistedSessionSafely { repo.clearActiveSession() }
             TrackingService.resetState()
             clearFollowRoute()
             emitMessage("Workout saved offline.")
@@ -186,6 +225,9 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     fun discardWorkout(context: Context) {
         TrackingService.stop(context)
         TrackingService.resetState()
+        viewModelScope.launch {
+            TrackingService.clearPersistedSessionSafely { repo.clearActiveSession() }
+        }
         emitMessage("Workout discarded.")
     }
 

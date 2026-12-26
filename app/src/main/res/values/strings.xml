@@ -14,4 +14,18 @@
     <string name="action_stop">Finish</string>
     <string name="empty_workouts_title">Every beat counts</string>
     <string name="empty_workouts_subtitle">Start a GPS workout, import a GPX track, or cache an offline OpenStreetMap region before heading out.</string>
+    <string name="about_section_title">About</string>
+    <string name="about_version_format">Version %1$s · Apache License 2.0</string>
+    <string name="about_tagline">Offline-first GPS workout tracker for running, cycling, walking, and hiking.</string>
+    <string name="about_github_title">Support &amp; Source Code</string>
+    <string name="about_github_subtitle">github.com/Thereache/Dhadak</string>
+    <string name="about_github_url">https://github.com/Thereache/Dhadak</string>
+    <string name="about_issues_title">Report an Issue</string>
+    <string name="about_issues_subtitle">Get help or share feedback on GitHub</string>
+    <string name="about_issues_url">https://github.com/Thereache/Dhadak/issues</string>
+    <string name="about_open_link_error">Could not open link. Visit github.com/Thereache/Dhadak in your browser.</string>
+    <string name="recover_workout_title">Recover unfinished workout?</string>
+    <string name="recover_workout_message">An interrupted %1$s from %2$s was found (%3$s · %4$s · %5$d points). Would you like to recover and save it, or discard it?</string>
+    <string name="recover_workout_action">Recover</string>
+    <string name="discard_workout_action">Discard</string>
 </resources>

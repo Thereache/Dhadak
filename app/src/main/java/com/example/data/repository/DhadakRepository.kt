@@ -1,6 +1,8 @@
 package com.example.data.repository
 
 import androidx.room.withTransaction
+import com.example.data.db.ActiveSessionEntity
+import com.example.data.db.ActiveTrackPointEntity
 import com.example.data.db.ActivityEntity
 import com.example.data.db.DhadakDatabase
 import com.example.data.db.GearItemEntity
@@ -27,6 +29,11 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 
+class RecoverableWorkout(
+    val session: ActiveSessionEntity,
+    val points: List<SimplePoint>
+)
+
 class DhadakRepository(
     private val database: DhadakDatabase,
     val preferencesRepository: PreferencesRepository
@@ -37,6 +44,7 @@ class DhadakRepository(
     private val prDao = database.personalRecordDao()
     private val gearDao = database.gearDao()
     private val mapDao = database.offlineMapDao()
+    private val activeSessionDao = database.activeSessionDao()
 
     val activities: Flow<List<ActivityEntity>> = activityDao.observeAll()
     val routes: Flow<List<SavedRouteEntity>> = routeDao.observeAll()
@@ -57,6 +65,74 @@ class DhadakRepository(
     suspend fun getRouteById(id: Long): SavedRouteEntity? = routeDao.getById(id)
     suspend fun getActivityById(id: Long): ActivityEntity? = activityDao.getById(id)
     suspend fun getTrackPoints(activityId: Long): List<TrackPointEntity> = activityDao.getTrackPoints(activityId)
+
+    suspend fun startNewActiveSession(session: ActiveSessionEntity) = withContext(Dispatchers.IO) {
+        database.withTransaction {
+            activeSessionDao.deleteAll()
+            activeSessionDao.upsertSession(session)
+        }
+    }
+
+    suspend fun saveActiveSessionBatch(
+        session: ActiveSessionEntity,
+        newPoints: List<ActiveTrackPointEntity>
+    ) = withContext(Dispatchers.IO) {
+        database.withTransaction {
+            activeSessionDao.upsertSession(session)
+            if (newPoints.isNotEmpty()) {
+                activeSessionDao.insertPoints(newPoints)
+            }
+        }
+    }
+
+    suspend fun getRecoverableWorkout(): RecoverableWorkout? = withContext(Dispatchers.IO) {
+        val session = activeSessionDao.getSession() ?: return@withContext null
+        val points = activeSessionDao.getPoints(session.id).map { p ->
+            SimplePoint(
+                latitude = p.latitude,
+                longitude = p.longitude,
+                elevation = p.elevation,
+                timestampMs = p.timestampMs,
+                accuracy = p.accuracy,
+                speedMps = p.speedMps,
+                isPausedSegment = p.isPausedSegment
+            )
+        }
+        RecoverableWorkout(session = session, points = points)
+    }
+
+    suspend fun recoverWorkout(recoverable: RecoverableWorkout): Long = withContext(Dispatchers.IO) {
+        val s = recoverable.session
+        val sport = SportType.fromCode(s.sportCode)
+        val movingMs = s.movingMillis.coerceAtLeast(1000L)
+        val elapsedMs = s.elapsedMillis.coerceAtLeast(movingMs)
+        val endMs = s.lastUpdatedAtMs.coerceAtLeast(s.startTimeMs + elapsedMs)
+        val avgSpeed = if (s.distanceMeters > 0.0) s.distanceMeters / (movingMs / 1000.0) else 0.0
+        val id = saveRecordedActivity(
+            title = "Recovered ${sport.label}",
+            notes = "Recovered after unexpected stop.",
+            sport = sport,
+            startTimeMs = s.startTimeMs,
+            endTimeMs = endMs,
+            elapsedMillis = elapsedMs,
+            movingMillis = movingMs,
+            distanceMeters = s.distanceMeters,
+            elevationGainMeters = s.elevationGainMeters,
+            elevationLossMeters = s.elevationLossMeters,
+            avgSpeedMps = avgSpeed,
+            maxSpeedMps = s.maxSpeedMps,
+            effortRating = 5,
+            gearId = s.gearId,
+            points = recoverable.points,
+            source = "RECOVERED"
+        )
+        activeSessionDao.deleteAll()
+        id
+    }
+
+    suspend fun clearActiveSession() = withContext(Dispatchers.IO) {
+        activeSessionDao.deleteAll()
+    }
 
     suspend fun saveRecordedActivity(
         title: String,

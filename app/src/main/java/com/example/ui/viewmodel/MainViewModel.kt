@@ -213,6 +213,8 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun observeActivity(id: Long) = repo.observeActivity(id)
+    fun observeActivityState(id: Long) = repo.observeActivity(id)
+        .map<ActivityEntity?, DataLoadState<ActivityEntity?>> { DataLoadState.Loaded(it) }
     fun observeTrackPoints(id: Long) = repo.observeTrackPoints(id)
     fun observeSplits(id: Long) = repo.observeSplits(id)
     fun observeEffortsForActivity(id: Long) = repo.observeSegmentEffortsForActivity(id)

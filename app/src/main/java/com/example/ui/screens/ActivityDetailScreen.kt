@@ -91,7 +91,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlinx.coroutines.flow.map
 import com.example.R
 import com.example.domain.model.SimplePoint
 import com.example.domain.model.SportType
@@ -126,11 +125,10 @@ fun ActivityDetailScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
-    val activityState by viewModel.observeActivity(activityId)
-        .map<com.example.data.db.ActivityEntity?, com.example.ui.viewmodel.DataLoadState<com.example.data.db.ActivityEntity?>> {
-            com.example.ui.viewmodel.DataLoadState.Loaded(it)
-        }
-        .collectAsStateWithLifecycle(initialValue = com.example.ui.viewmodel.DataLoadState.Loading)
+    val activityFlow = remember(viewModel, activityId) { viewModel.observeActivityState(activityId) }
+    val activityState by activityFlow.collectAsStateWithLifecycle(
+        initialValue = com.example.ui.viewmodel.DataLoadState.Loading
+    )
     val trackEntities by viewModel.observeTrackPoints(activityId).collectAsStateWithLifecycle(initialValue = emptyList())
     val splitsState by viewModel.observeSplits(activityId).collectAsStateWithLifecycle(initialValue = null)
     val splits = splitsState.orEmpty()

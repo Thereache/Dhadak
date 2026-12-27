@@ -22,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.DirectionsBike
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
@@ -29,7 +30,6 @@ import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.DirectionsBike
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GpsFixed
@@ -292,7 +292,7 @@ fun ProfileScreen(
                                 ) {
                                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                                         Icon(
-                                            if (gear.categoryCode == GearCategory.BIKE.code) Icons.Default.DirectionsBike else Icons.Outlined.Hiking,
+                                            if (gear.categoryCode == GearCategory.BIKE.code) Icons.AutoMirrored.Filled.DirectionsBike else Icons.Outlined.Hiking,
                                             contentDescription = gear.categoryCode,
                                             tint = MaterialTheme.colorScheme.primary
                                         )

@@ -48,6 +48,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloseFullscreen
 import androidx.compose.material.icons.filled.ExpandLess
@@ -60,8 +62,6 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.VolumeOff
-import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Watch
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -696,7 +696,7 @@ fun RecordScreen(
                 ) {
                     TogglePill(
                         label = "Voice Cues",
-                        icon = if (prefs.voiceCuesEnabled) Icons.Default.VolumeUp else Icons.Default.VolumeOff,
+                        icon = if (prefs.voiceCuesEnabled) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
                         active = prefs.voiceCuesEnabled,
                         onClick = { viewModel.setVoiceCues(!prefs.voiceCuesEnabled) },
                         modifier = Modifier.weight(1f)
@@ -804,7 +804,7 @@ fun RecordScreen(
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
-                                        if (prefs.voiceCuesEnabled) Icons.Default.VolumeUp else Icons.Default.VolumeOff,
+                                        if (prefs.voiceCuesEnabled) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
                                         contentDescription = "Toggle voice cues",
                                         tint = if (prefs.voiceCuesEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(20.dp)

@@ -53,8 +53,9 @@ class DhadakTrackingServiceTest {
         assertFalse(firstOk)
         assertTrue(buffer.hasPending())
         assertTrue(committed.isEmpty())
-        assertTrue(loggedMessage != null && !loggedMessage!!.contains("23.0225") && !loggedMessage!!.contains("72.5714"))
-        assertTrue(loggedMessage!!.contains("points=3") && loggedMessage!!.contains("seq=0..2"))
+        val msg = requireNotNull(loggedMessage) { "Expected failure message to be logged" }
+        assertTrue(!msg.contains("23.0225") && !msg.contains("72.5714"))
+        assertTrue(msg.contains("points=3") && msg.contains("seq=0..2"))
 
         // More points arrive before retry
         buffer.enqueue(trackPoint(3))

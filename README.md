@@ -2,7 +2,7 @@
 
 A **private-by-default, offline-first GPS fitness tracker for Android** built with Kotlin, Jetpack Compose, and Material 3.
 
-**Version:** `2.0` · **Package ID:** `com.thereache.dhadak` · **SDK:** Android 7.0 (`minSdk 24`) – Android 17 (`targetSdk 37`)
+**Version:** `3.0` · **Package ID:** `com.thereache.dhadak` · **SDK:** Android 7.0 (`minSdk 24`) – Android 17 (`targetSdk 37`)
 
 **No account · No cloud sync · No ads · No analytics · HTTPS only**
 

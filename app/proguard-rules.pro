@@ -25,13 +25,10 @@
 -dontwarn org.maplibre.android.**
 -dontwarn org.maplibre.geojson.**
 
-# Moshi / OkHttp optional annotations and runtime checks.
+# Preserve generic signatures & runtime annotations for Room and reflection.
 -keepattributes Signature, *Annotation*, InnerClasses, EnclosingMethod
--keep class com.squareup.moshi.** { *; }
--keepclassmembers class * {
-    @com.squareup.moshi.FromJson <methods>;
-    @com.squareup.moshi.ToJson <methods>;
-}
+
+# OkHttp optional TLS/runtime checks.
 -dontwarn okhttp3.**
 -dontwarn okio.**
 -dontwarn org.conscrypt.**
